@@ -8,12 +8,14 @@ $PANDA_TOKEN_SOURCE selects where the bearer token sent to the PanDA server come
     created on first use with PanDA's own client (from the server's auth config), so the
     server accepts its tokens like those of the native flow. Without an agent reachable
     through $OIDC_SOCK, one is taken from oidc-agent-service.
-    $PANDA_OIDC_AGENT_TOKEN_TYPE picks "id" (default) or "access" tokens.
 
-Each source returns a token string and does not care whether it is an ID or an access token;
-callers decode its claims the same way. User claims an access token leaves out (name,
-preferred_username) are taken from the IAM userinfo endpoint instead. A new source (e.g.
-htgettoken) is one more TokenSource subclass registered in TOKEN_SOURCES.
+$PANDA_TOKEN_TYPE picks "id" (default) or "access" tokens, for every source.
+
+Each source returns a token string of that type; callers decode its claims the same way. User
+claims an access token leaves out (name, preferred_username) are taken from the ID token the
+source has at hand without asking the user (see TokenSource.get_local_id_claims), or else from
+the IAM userinfo endpoint. A new source (e.g. htgettoken) is one more TokenSource subclass
+registered in TOKEN_SOURCES.
 
 The module also keeps an in-process cache of the last token per source, since _HttpClient asks
 for a token on every request and some sources run an external command for it.
@@ -31,8 +33,8 @@ from . import openidc_utils
 
 TOKEN_SOURCE_ENV = "PANDA_TOKEN_SOURCE"
 DEFAULT_TOKEN_SOURCE = "native"
-OIDC_AGENT_TOKEN_TYPE_ENV = "PANDA_OIDC_AGENT_TOKEN_TYPE"
-OIDC_AGENT_TOKEN_TYPES = ("id", "access")
+TOKEN_TYPE_ENV = "PANDA_TOKEN_TYPE"
+TOKEN_TYPES = ("id", "access")
 OIDC_AGENT_ACCOUNT_PREFIX = "panda-"
 
 # a token is renewed when less than this is left before it expires; same margin as
@@ -67,6 +69,26 @@ class TokenSource:
            (True, token) or (False, error message)
         """
         raise NotImplementedError
+
+    def get_local_id_claims(self):
+        """Get the claims of an ID token the source has at hand without asking the user, e.g. one that
+        came with the access token. It may have expired, since it only tells who the user is
+
+        returns:
+           the decoded claims, or None if the source has none
+        """
+        return None
+
+    def _check_token_type(self):
+        """Get the token type selected by $PANDA_TOKEN_TYPE, checked against TOKEN_TYPES
+
+        returns:
+           (True, token type) or (False, error message)
+        """
+        token_type = get_token_type()
+        if token_type not in TOKEN_TYPES:
+            return False, f"{TOKEN_TYPE_ENV}={token_type} is not one of {', '.join(TOKEN_TYPES)}"
+        return True, token_type
 
     def _get_server_configs(self):
         """Get the server's auth config for the VO and the OIDC discovery page it points to
@@ -111,15 +133,26 @@ class TokenSource:
 
 
 class NativeTokenSource(TokenSource):
-    """panda-client's own device-authorization flow, with the token kept in $PANDA_TOKEN_DIR"""
+    """panda-client's own device-authorization flow, with the token kept in $PANDA_TOKEN_DIR
+
+    The token file holds the whole token endpoint response, so it has the ID token also when
+    access tokens are used, and switching between the types needs no new sign-in.
+    """
 
     name = "native"
 
     def get_token(self, force_new=False):
-        oidc = openidc_utils.OpenIdConnect_Utils(self.auth_config_url, log_stream=self.log_stream, verbose=self.verbose)
+        s, token_type = self._check_token_type()
+        if not s:
+            return False, token_type
+        oidc = openidc_utils.OpenIdConnect_Utils(self.auth_config_url, log_stream=self.log_stream, verbose=self.verbose, token_type=token_type)
         if force_new:
             oidc.cleanup()
         return oidc.run_device_authorization_flow()
+
+    def get_local_id_claims(self):
+        oidc = openidc_utils.OpenIdConnect_Utils(self.auth_config_url, log_stream=self.log_stream, verbose=self.verbose)
+        return oidc.get_id_token_claims()
 
 
 class OidcAgentTokenSource(TokenSource):
@@ -140,9 +173,9 @@ class OidcAgentTokenSource(TokenSource):
         self.account = get_oidc_agent_account(auth_vo)
 
     def get_token(self, force_new=False):
-        token_type = get_oidc_agent_token_type()
-        if token_type not in OIDC_AGENT_TOKEN_TYPES:
-            return False, f"{OIDC_AGENT_TOKEN_TYPE_ENV}={token_type} is not one of {', '.join(OIDC_AGENT_TOKEN_TYPES)}"
+        s, token_type = self._check_token_type()
+        if not s:
+            return False, token_type
         s, o = self._ensure_agent()
         if not s:
             return False, o
@@ -258,7 +291,7 @@ class OidcAgentTokenSource(TokenSource):
         if token_type == "id":
             return (
                 f"ID tokens need your approval unless the account is loaded with oidc-add --always-allow-idtoken {self.account}, "
-                f"or set {OIDC_AGENT_TOKEN_TYPE_ENV}=access to use access tokens."
+                f"or set {TOKEN_TYPE_ENV}=access to use access tokens."
             )
         return ""
 
@@ -288,9 +321,9 @@ def get_oidc_agent_account(auth_vo):
     return OIDC_AGENT_ACCOUNT_PREFIX + auth_vo.replace(":", ".")
 
 
-def get_oidc_agent_token_type():
-    """Get the token type requested from oidc-agent, from $PANDA_OIDC_AGENT_TOKEN_TYPE"""
-    return os.environ.get(OIDC_AGENT_TOKEN_TYPE_ENV) or "id"
+def get_token_type():
+    """Get the token type requested from the source, from $PANDA_TOKEN_TYPE; check it against TOKEN_TYPES"""
+    return os.environ.get(TOKEN_TYPE_ENV) or "id"
 
 
 # whether an agent answers on the socket at path; a socket file left by a dead agent does not

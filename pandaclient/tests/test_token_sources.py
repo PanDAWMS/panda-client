@@ -48,7 +48,7 @@ def oidc_env(**extra):
     """Environment for PANDA_AUTH=oidc with no pre-supplied token"""
     env = {key: value for key, value in os.environ.items() if key not in STATIC_TOKEN_ENVS}
     env.update({"PANDA_AUTH": "oidc", "PANDA_AUTH_VO": "atlas"})
-    for key in (token_sources.TOKEN_SOURCE_ENV, token_sources.OIDC_AGENT_TOKEN_TYPE_ENV):
+    for key in (token_sources.TOKEN_SOURCE_ENV, token_sources.TOKEN_TYPE_ENV):
         env.pop(key, None)
     env.update(extra)
     return env
@@ -190,6 +190,57 @@ class TestUserinfo(unittest.TestCase):
         self.assertEqual(self.cache_files(), [])
 
 
+class TestNativeTokenType(unittest.TestCase):
+    def setUp(self):
+        token_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(token_dir.cleanup)
+        self.token_dir = token_dir.name
+        self.id_token = make_token(sub="u1", name="jane doe", preferred_username="jdoe")
+        self.access_token = make_token(sub="u1", aud=AUTH_CONFIG["audience"])
+        self.response = {"id_token": self.id_token, "access_token": self.access_token, "refresh_token": "rt"}
+
+    def oidc(self, token_type):
+        return openidc_utils.OpenIdConnect_Utils("https://x/auth.json", token_dir=self.token_dir, log_stream=mock.MagicMock(), token_type=token_type)
+
+    def write(self, response):
+        self.oidc("id").write_token(json.dumps(response))
+
+    def test_check_token_by_type(self):
+        self.write(self.response)
+        self.assertEqual(self.oidc("id").check_token()[:2], (True, self.id_token))
+        self.assertEqual(self.oidc("access").check_token()[:2], (True, self.access_token))
+
+    def test_expired_access_token_refreshed(self):
+        self.write(dict(self.response, access_token=make_token(exp_in=60)))
+        self.assertEqual(self.oidc("access").check_token()[:2], (False, "rt"))
+
+    def test_missing_access_token_refreshed(self):
+        # refreshed rather than signing in again
+        self.write({"id_token": self.id_token, "refresh_token": "rt"})
+        self.assertEqual(self.oidc("access").check_token(), (False, "rt", None))
+
+    def test_refresh_returns_access_token(self):
+        with mock.patch.object(openidc_utils, "urlopen") as urlopen:
+            urlopen.return_value.read.return_value = json.dumps(self.response).encode()
+            self.assertEqual(self.oidc("access").refresh_token("https://iam/token", "cid", None, "rt"), (True, self.access_token))
+        # the whole response is kept, so the ID token is at hand too
+        self.assertEqual(self.oidc("id").check_token()[:2], (True, self.id_token))
+
+    def test_device_flow_returns_access_token(self):
+        with mock.patch.object(openidc_utils, "urlopen") as urlopen:
+            urlopen.return_value.read.return_value = json.dumps(self.response).encode()
+            self.assertEqual(self.oidc("access").get_id_token("https://iam/token", "cid", None, "dc", 0, 60), (True, self.access_token))
+
+    def test_id_token_claims(self):
+        self.write(self.response)
+        self.assertEqual(self.oidc("access").get_id_token_claims()["preferred_username"], "jdoe")
+
+    def test_id_token_claims_unavailable(self):
+        self.assertIsNone(self.oidc("access").get_id_token_claims())
+        self.write({"access_token": self.access_token, "refresh_token": "rt"})
+        self.assertIsNone(self.oidc("access").get_id_token_claims())
+
+
 class TestSourceSelection(unittest.TestCase):
     def test_default_is_native(self):
         with mock.patch.dict(os.environ, oidc_env(), clear=True):
@@ -213,13 +264,41 @@ class TestSourceSelection(unittest.TestCase):
 
 
 class TestNativeTokenSource(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.dict(os.environ, oidc_env(), clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.source = token_sources.NativeTokenSource("atlas", "https://x/auth.json", mock.MagicMock())
+
     def get_token(self, force_new):
         with mock.patch.object(openidc_utils, "OpenIdConnect_Utils") as utils:
             oidc = utils.return_value
             oidc.run_device_authorization_flow.return_value = (True, "tok")
-            source = token_sources.NativeTokenSource("atlas", "https://x/auth.json", mock.MagicMock())
-            self.assertEqual(source.get_token(force_new=force_new), (True, "tok"))
+            self.assertEqual(self.source.get_token(force_new=force_new), (True, "tok"))
+        self.utils = utils
         return oidc
+
+    def test_id_token_by_default(self):
+        self.get_token(False)
+        self.assertEqual(self.utils.call_args[1]["token_type"], "id")
+
+    def test_access_token(self):
+        os.environ[token_sources.TOKEN_TYPE_ENV] = "access"
+        self.get_token(False)
+        self.assertEqual(self.utils.call_args[1]["token_type"], "access")
+
+    def test_invalid_token_type(self):
+        os.environ[token_sources.TOKEN_TYPE_ENV] = "refresh"
+        with mock.patch.object(openidc_utils, "OpenIdConnect_Utils") as utils:
+            s, o = self.source.get_token()
+        self.assertFalse(s)
+        self.assertIn("PANDA_TOKEN_TYPE=refresh", o)
+        utils.assert_not_called()
+
+    def test_local_id_claims(self):
+        with mock.patch.object(openidc_utils, "OpenIdConnect_Utils") as utils:
+            utils.return_value.get_id_token_claims.return_value = {"sub": "u1"}
+            self.assertEqual(self.source.get_local_id_claims(), {"sub": "u1"})
 
     def test_reuses_cached_token(self):
         self.get_token(False).cleanup.assert_not_called()
@@ -253,6 +332,9 @@ class TestOidcAgentTokenSource(unittest.TestCase):
         ):
             return source.get_token(**kwargs)
 
+    def test_no_local_id_claims(self):
+        self.assertIsNone(token_sources.OidcAgentTokenSource("atlas", "https://x/auth.json", self.log).get_local_id_claims())
+
     def test_account_name(self):
         self.assertEqual(token_sources.get_oidc_agent_account("atlas"), "panda-atlas")
         self.assertEqual(token_sources.get_oidc_agent_account("atlas:production"), "panda-atlas.production")
@@ -264,7 +346,7 @@ class TestOidcAgentTokenSource(unittest.TestCase):
         self.assertEqual(commands.called("oidc-gen"), [])
 
     def test_access_token(self):
-        os.environ[token_sources.OIDC_AGENT_TOKEN_TYPE_ENV] = "access"
+        os.environ[token_sources.TOKEN_TYPE_ENV] = "access"
         commands = FakeCommands()
         self.get_token(commands)
         self.assertEqual(commands.called("oidc-token"), [["oidc-token", "--time=300", "panda-atlas"]])
@@ -275,11 +357,11 @@ class TestOidcAgentTokenSource(unittest.TestCase):
         self.assertIn("--force-new", commands.called("oidc-token")[0])
 
     def test_invalid_token_type(self):
-        os.environ[token_sources.OIDC_AGENT_TOKEN_TYPE_ENV] = "refresh"
+        os.environ[token_sources.TOKEN_TYPE_ENV] = "refresh"
         commands = FakeCommands()
         s, o = self.get_token(commands)
         self.assertFalse(s)
-        self.assertIn("PANDA_OIDC_AGENT_TOKEN_TYPE=refresh", o)
+        self.assertIn("PANDA_TOKEN_TYPE=refresh", o)
         self.assertEqual(commands.calls, [])
 
     def test_not_installed(self):
@@ -403,9 +485,10 @@ class TestOidcAgentTokenSource(unittest.TestCase):
 class FakeSource:
     """Token source handing out the given tokens in turn"""
 
-    def __init__(self, *tokens):
+    def __init__(self, *tokens, id_claims=None):
         self.tokens = list(tokens)
         self.calls = []
+        self.id_claims = id_claims
 
     def __call__(self, name, auth_vo, auth_config_url, log_stream, verbose=False):
         return self
@@ -413,6 +496,9 @@ class FakeSource:
     def get_token(self, force_new=False):
         self.calls.append(force_new)
         return True, self.tokens.pop(0)
+
+    def get_local_id_claims(self):
+        return self.id_claims
 
 
 class TestHttpClientToken(unittest.TestCase):
@@ -508,12 +594,38 @@ class TestHttpClientToken(unittest.TestCase):
     def test_static_access_token_uses_userinfo(self):
         token = make_token(sub="u1")
         get_userinfo = self.use_userinfo((True, {"sub": "u1", "name": "jane doe", "preferred_username": "jdoe"}))
-        source = FakeSource()
+        source = FakeSource(id_claims={"sub": "u1", "name": "someone else", "preferred_username": "other"})
         self.use_source(source)
         os.environ["PANDA_AUTH_ID_TOKEN"] = token
         self.assertEqual(Client.get_user_name_from_token(), ("Jane Doe", None, "jdoe"))
         get_userinfo.assert_called_once_with(token)
         self.assertEqual(source.calls, [])
+
+    def test_user_name_from_local_id_token(self):
+        get_userinfo = self.use_userinfo((False, "not to be called"))
+        id_claims = {"sub": "u1", "name": "jane doe", "preferred_username": "jdoe", "groups": ["other"], "aud": "client"}
+        self.use_source(FakeSource(make_token(sub="u1", aud="panda", **{"wlcg.groups": ["/atlas"]}), id_claims=id_claims))
+        info = Client._HttpClient().get_token_info()
+        # the token's own claims win, and only user claims are taken from the ID token
+        self.assertEqual((info["name"], info["preferred_username"], info["groups"], info["aud"]), ("jane doe", "jdoe", ["atlas"], "panda"))
+        get_userinfo.assert_not_called()
+
+    def test_local_id_token_of_other_user(self):
+        get_userinfo = self.use_userinfo((True, {"sub": "u1", "name": "jane doe", "preferred_username": "jdoe"}))
+        self.use_source(FakeSource(make_token(sub="u1"), id_claims={"sub": "u2", "name": "john doe", "preferred_username": "john"}))
+        self.assertEqual(Client.get_user_name_from_token(), ("Jane Doe", None, "jdoe"))
+        get_userinfo.assert_called_once()
+
+    def test_token_type_in_cache_key(self):
+        first, second = make_token(), make_token()
+        source = FakeSource(first, second)
+        self.use_source(source)
+        client = Client._HttpClient()
+        client.get_id_token()
+        os.environ[token_sources.TOKEN_TYPE_ENV] = "access"
+        client.get_id_token()
+        self.assertEqual(client.id_token, second)
+        self.assertEqual(source.calls, [False, False])
 
     def test_user_name_missing(self):
         self.use_userinfo((False, "code=401"))

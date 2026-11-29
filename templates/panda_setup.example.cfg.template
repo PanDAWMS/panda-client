@@ -28,12 +28,13 @@
 # tokens: remove or rename that account.
 #PANDA_TOKEN_SOURCE = oidc-agent
 
-# Token type requested from oidc-agent (id or access, default id). Your name and nickname
-# missing from access tokens are taken from the IAM userinfo endpoint and cached for an hour
-# in PANDA_TOKEN_DIR. oidc-agent asks you to approve
-# each ID token unless the account is loaded with
+# Type of token sent to the PanDA server (id or access, default id), for both token sources.
+# Your name and nickname missing from access tokens are taken from the ID token in the token
+# file with native, or else from the IAM userinfo endpoint, cached for an hour in PANDA_TOKEN_DIR.
+# With native, switching the type needs no new sign-in. oidc-agent asks you to approve each ID
+# token unless the account is loaded with
 #   oidc-add --always-allow-idtoken panda-<PANDA_AUTH_VO>
-#PANDA_OIDC_AGENT_TOKEN_TYPE = id
+#PANDA_TOKEN_TYPE = id
 
 # Grid proxy file path (required only when PANDA_AUTH = x509_no_grid)
 #X509_USER_PROXY = /Users/hage/x509up_u12345

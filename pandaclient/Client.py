@@ -20,7 +20,8 @@ supports two auth modes, selected via $PANDA_AUTH:
     $OIDC_AUTH_TOKEN_FILE/$OIDC_AUTH_ID_TOKEN (see get_token_string), or else
     obtained from the source selected by $PANDA_TOKEN_SOURCE (see token_sources):
     openidc_utils' device-authorization flow by default, which keeps the token
-    in $PANDA_TOKEN_DIR (default ~/.token/panda), or oidc-agent.
+    in $PANDA_TOKEN_DIR (default ~/.token/panda), or oidc-agent. $PANDA_TOKEN_TYPE
+    selects ID (default) or access tokens.
 
 Server locations come from $PANDA_URL/$PANDA_URL_SSL/$PANDACACHE_URL, falling
 back to the ATLAS production servers at CERN when unset.
@@ -277,6 +278,11 @@ def hide_sensitive_info(com):
     return com
 
 
+def _lacks_user_claims(claims):
+    """Whether claims miss the user's name or preferred_username, as access tokens typically do"""
+    return "name" not in claims or "preferred_username" not in claims
+
+
 def get_token_string(tmp_log, verbose):
     """Get a pre-supplied OIDC ID token, so callers can skip the interactive device-authorization flow
 
@@ -371,7 +377,8 @@ class _HttpClient:
         if token_str:
             return True, token_str
         auth_config_url = self.get_auth_config_url()
-        cache_key = (self.token_source, auth_config_url)
+        # the type is part of the key, so that a token of the other type is not reused after $PANDA_TOKEN_TYPE changes
+        cache_key = (self.token_source, token_sources.get_token_type(), auth_config_url)
         if force_new:
             token_sources.clear_cached_token(cache_key)
         else:
@@ -404,7 +411,9 @@ class _HttpClient:
 
         The claims are normalized by token_sources.normalize_claims, e.g. groups from wlcg.groups.
         When the token has no name or preferred_username, typically an access token, the missing claims
-        are taken from the userinfo endpoint, which is cached in $PANDA_TOKEN_DIR.
+        are taken from the ID token the source has at hand (see TokenSource.get_local_id_claims), e.g.
+        the one in the token file of the native flow, or else from the userinfo endpoint, which is
+        cached in $PANDA_TOKEN_DIR.
 
         returns:
            the decoded token claims dict, or None if no token could be obtained or decoded
@@ -420,7 +429,17 @@ class _HttpClient:
         except Exception as e:
             tmp_log.error(f"failed to decode the token: {e}")
             return None
-        if isinstance(claims, dict) and ("name" not in claims or "preferred_username" not in claims):
+        if not isinstance(claims, dict) or not _lacks_user_claims(claims):
+            return claims
+        # a pre-supplied token does not come from the source, which may have an ID token of another user
+        if not get_token_string(tmp_log, False):
+            source = token_sources.get_token_source(self.token_source, self.auth_vo, self.get_auth_config_url(), tmp_log, self.verbose)
+            id_claims = source.get_local_id_claims()
+            if isinstance(id_claims, dict) and claims.get("sub") and id_claims.get("sub") == claims["sub"]:
+                claims = token_sources.fill_claims(claims, {k: id_claims[k] for k in openidc_utils.USER_CLAIMS if k in id_claims})
+            elif self.verbose:
+                tmp_log.debug("no ID token of the same user at hand")
+        if _lacks_user_claims(claims):
             oidc = openidc_utils.OpenIdConnect_Utils(self.get_auth_config_url(), log_stream=tmp_log, verbose=self.verbose)
             s, o = oidc.get_userinfo(token)
             if s:
