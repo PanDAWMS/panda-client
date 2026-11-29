@@ -11,8 +11,9 @@ $PANDA_TOKEN_SOURCE selects where the bearer token sent to the PanDA server come
     $PANDA_OIDC_AGENT_TOKEN_TYPE picks "id" (default) or "access" tokens.
 
 Each source returns a token string and does not care whether it is an ID or an access token;
-callers decode its claims the same way. A new source (e.g. htgettoken) is one more TokenSource
-subclass registered in TOKEN_SOURCES.
+callers decode its claims the same way. User claims an access token leaves out (name,
+preferred_username) are taken from the IAM userinfo endpoint instead. A new source (e.g.
+htgettoken) is one more TokenSource subclass registered in TOKEN_SOURCES.
 
 The module also keeps an in-process cache of the last token per source, since _HttpClient asks
 for a token on every request and some sources run an external command for it.
@@ -354,3 +355,19 @@ def normalize_claims(claims):
         claims = dict(claims)
         claims["groups"] = [str(group).lstrip("/") for group in claims["wlcg.groups"]]
     return claims
+
+
+def fill_claims(claims, extra):
+    """Fill the claims missing from a token with those from elsewhere, e.g. userinfo
+
+    The token's own claims win, so e.g. groups from the token's wlcg.groups are kept.
+
+    args:
+       claims: decoded token claims
+       extra: claims from elsewhere
+    returns:
+       the merged claims, normalized by normalize_claims
+    """
+    merged = dict(extra)
+    merged.update(claims)
+    return normalize_claims(merged)

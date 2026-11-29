@@ -403,6 +403,8 @@ class _HttpClient:
         """Get the decoded claims of the bearer token for OIDC auth
 
         The claims are normalized by token_sources.normalize_claims, e.g. groups from wlcg.groups.
+        When the token has no name or preferred_username, typically an access token, the missing claims
+        are taken from the userinfo endpoint, which is cached in $PANDA_TOKEN_DIR.
 
         returns:
            the decoded token claims dict, or None if no token could be obtained or decoded
@@ -412,11 +414,20 @@ class _HttpClient:
         if not s:
             tmp_log.error(o)
             return None
+        token = o
         try:
-            return token_sources.normalize_claims(openidc_utils.decode_id_token(o))
+            claims = token_sources.normalize_claims(openidc_utils.decode_id_token(token))
         except Exception as e:
             tmp_log.error(f"failed to decode the token: {e}")
             return None
+        if isinstance(claims, dict) and ("name" not in claims or "preferred_username" not in claims):
+            oidc = openidc_utils.OpenIdConnect_Utils(self.get_auth_config_url(), log_stream=tmp_log, verbose=self.verbose)
+            s, o = oidc.get_userinfo(token)
+            if s:
+                claims = token_sources.fill_claims(claims, o)
+            else:
+                tmp_log.error(f"failed to get userinfo: {o}")
+        return claims
 
     def randomize_ip(self, url):
         """Replace url's hostname with a randomly-picked FQDN of one of its resolved IPs
@@ -1585,10 +1596,8 @@ def get_user_name_from_token():
     client = _HttpClient()
     token_info = client.get_token_info()
     if isinstance(token_info, dict) and "name" not in token_info:
-        # typical of an access token from an IAM that leaves the user's identity out of access tokens
-        PLogger.getPandaLogger().error(
-            "The token has no name claim. For access tokens, IAM needs IAM_ACCESS_TOKEN_INCLUDE_AUTHN_INFO=true and the profile scope"
-        )
+        # neither the token nor userinfo had it, e.g. without the profile scope
+        PLogger.getPandaLogger().error("Neither the token nor userinfo has the name claim. The token needs the profile scope")
     try:
         name = " ".join([t[:1].upper() + t[1:].lower() for t in str(token_info["name"]).split()])
         groups = token_info.get("groups", None)

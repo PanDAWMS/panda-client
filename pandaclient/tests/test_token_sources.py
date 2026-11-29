@@ -106,6 +106,90 @@ class TestBuildScopes(unittest.TestCase):
         self.assertIn("scope=openid+profile+email+offline_access+wlcg+wlcg.groups+", sent)
 
 
+class TestUserinfo(unittest.TestCase):
+    ENDPOINT = "https://iam.example.org/userinfo"
+
+    def setUp(self):
+        token_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(token_dir.cleanup)
+        self.token_dir = token_dir.name
+        self.oidc = openidc_utils.OpenIdConnect_Utils("https://x/auth.json", token_dir=self.token_dir, log_stream=mock.MagicMock())
+        self.endpoint_config = dict(ENDPOINT_CONFIG, userinfo_endpoint=self.ENDPOINT)
+        pages = {"https://x/auth.json": AUTH_CONFIG, AUTH_CONFIG["oidc_config_url"]: self.endpoint_config}
+        patcher = mock.patch.object(self.oidc, "fetch_page", side_effect=lambda url: (True, pages[url]))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(openidc_utils, "urlopen")
+        self.urlopen = patcher.start()
+        self.addCleanup(patcher.stop)
+        self.answer({"sub": "u1", "name": "jane doe", "preferred_username": "jdoe", "email": "jdoe@example.org"})
+        self.token = make_token(sub="u1")
+
+    def answer(self, data):
+        self.urlopen.return_value.read.return_value = json.dumps(data).encode()
+
+    def cache_files(self):
+        return [f for f in os.listdir(self.token_dir) if f.startswith(openidc_utils.CACHE_PREFIX)]
+
+    def test_fetch(self):
+        self.assertEqual(self.oidc.get_userinfo(self.token), (True, {"sub": "u1", "name": "jane doe", "preferred_username": "jdoe"}))
+        req = self.urlopen.call_args[0][0]
+        self.assertEqual(req.full_url, self.ENDPOINT)
+        self.assertEqual(req.get_header("Authorization"), f"Bearer {self.token}")
+        # the bearer token is only sent with the host verified
+        self.assertNotEqual(self.urlopen.call_args[1]["context"].verify_mode, openidc_utils.ssl.CERT_NONE)
+        files = self.cache_files()
+        self.assertEqual(len(files), 1)
+        path = os.path.join(self.token_dir, files[0])
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        with open(path) as f:
+            self.assertNotIn("email", json.load(f))
+
+    def test_cached(self):
+        first = self.oidc.get_userinfo(self.token)
+        self.assertEqual(self.oidc.get_userinfo(self.token), first)
+        self.assertEqual(self.urlopen.call_count, 1)
+
+    def test_cache_per_user(self):
+        self.oidc.get_userinfo(self.token)
+        self.answer({"sub": "u2", "name": "john doe"})
+        self.assertEqual(self.oidc.get_userinfo(make_token(sub="u2")), (True, {"sub": "u2", "name": "john doe"}))
+        self.assertEqual(self.urlopen.call_count, 2)
+
+    def test_expired_cache(self):
+        self.oidc.get_userinfo(self.token)
+        old = time.time() - openidc_utils.USERINFO_CACHE_LIFETIME.total_seconds() - 60
+        path = os.path.join(self.token_dir, self.cache_files()[0])
+        os.utime(path, (old, old))
+        self.oidc.get_userinfo(self.token)
+        self.assertEqual(self.urlopen.call_count, 2)
+
+    def test_sub_mismatch(self):
+        self.answer({"sub": "other", "name": "john doe"})
+        s, o = self.oidc.get_userinfo(self.token)
+        self.assertFalse(s)
+        self.assertIn("does not match", o)
+        self.assertEqual(self.cache_files(), [])
+
+    def test_http_error(self):
+        self.urlopen.side_effect = openidc_utils.HTTPError(self.ENDPOINT, 401, "Unauthorized", {}, None)
+        s, o = self.oidc.get_userinfo(self.token)
+        self.assertFalse(s)
+        self.assertIn("code=401", o)
+
+    def test_no_endpoint(self):
+        del self.endpoint_config["userinfo_endpoint"]
+        s, o = self.oidc.get_userinfo(self.token)
+        self.assertFalse(s)
+        self.assertIn("no userinfo_endpoint", o)
+        self.urlopen.assert_not_called()
+
+    def test_cleanup_removes_cache(self):
+        self.oidc.get_userinfo(self.token)
+        self.oidc.cleanup()
+        self.assertEqual(self.cache_files(), [])
+
+
 class TestSourceSelection(unittest.TestCase):
     def test_default_is_native(self):
         with mock.patch.dict(os.environ, oidc_env(), clear=True):
@@ -338,6 +422,11 @@ class TestHttpClientToken(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, oidc_env(PANDA_TOKEN_SOURCE="oidc-agent"), clear=True)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # never reach the network or the user's token directory for userinfo
+        patcher = mock.patch.object(openidc_utils, "OpenIdConnect_Utils")
+        self.utils = patcher.start()
+        self.addCleanup(patcher.stop)
+        self.use_userinfo((False, "no userinfo in tests"))
 
     def use_source(self, source):
         patcher = mock.patch.object(token_sources, "get_token_source", side_effect=source)
@@ -391,16 +480,49 @@ class TestHttpClientToken(unittest.TestCase):
         self.use_source(lambda *args, **kwargs: source)
         self.assertIsNone(Client._HttpClient().get_token_info())
 
+    def use_userinfo(self, result):
+        """Answer get_userinfo with result; returns the mocked get_userinfo"""
+        get_userinfo = self.utils.return_value.get_userinfo
+        get_userinfo.return_value = result
+        return get_userinfo
+
     def test_user_name(self):
+        get_userinfo = self.use_userinfo((False, "not to be called"))
         self.use_source(FakeSource(make_token(name="jane doe", groups=["atlas"], preferred_username="jdoe")))
         self.assertEqual(Client.get_user_name_from_token(), ("Jane Doe", ["atlas"], "jdoe"))
+        get_userinfo.assert_not_called()
+
+    def test_user_name_from_userinfo(self):
+        token = make_token(sub="u1", **{"wlcg.groups": ["/atlas"]})
+        get_userinfo = self.use_userinfo((True, {"sub": "u1", "name": "jane doe", "preferred_username": "jdoe", "groups": ["other"]}))
+        self.use_source(FakeSource(token))
+        # groups of the token win over those of userinfo
+        self.assertEqual(Client.get_user_name_from_token(), ("Jane Doe", ["atlas"], "jdoe"))
+        get_userinfo.assert_called_once_with(token)
+
+    def test_groups_from_userinfo(self):
+        self.use_userinfo((True, {"sub": "u1", "name": "jane doe", "preferred_username": "jdoe", "wlcg.groups": ["/atlas/production"]}))
+        self.use_source(FakeSource(make_token(sub="u1")))
+        self.assertEqual(Client.get_user_name_from_token(), ("Jane Doe", ["atlas/production"], "jdoe"))
+
+    def test_static_access_token_uses_userinfo(self):
+        token = make_token(sub="u1")
+        get_userinfo = self.use_userinfo((True, {"sub": "u1", "name": "jane doe", "preferred_username": "jdoe"}))
+        source = FakeSource()
+        self.use_source(source)
+        os.environ["PANDA_AUTH_ID_TOKEN"] = token
+        self.assertEqual(Client.get_user_name_from_token(), ("Jane Doe", None, "jdoe"))
+        get_userinfo.assert_called_once_with(token)
+        self.assertEqual(source.calls, [])
 
     def test_user_name_missing(self):
+        self.use_userinfo((False, "code=401"))
         self.use_source(FakeSource(make_token(groups=["atlas"])))
         with mock.patch.object(Client.PLogger, "getPandaLogger") as logger:
             self.assertEqual(Client.get_user_name_from_token(), (None, None, None))
-        message = logger.return_value.error.call_args[0][0]
-        self.assertIn("IAM_ACCESS_TOKEN_INCLUDE_AUTHN_INFO", message)
+        messages = [c[0][0] for c in logger.return_value.error.call_args_list]
+        self.assertIn("failed to get userinfo: code=401", messages)
+        self.assertIn("Neither the token nor userinfo has the name claim", messages[-1])
 
 
 class TestCanConnect(unittest.TestCase):

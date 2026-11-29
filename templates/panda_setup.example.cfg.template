@@ -28,8 +28,9 @@
 # tokens: remove or rename that account.
 #PANDA_TOKEN_SOURCE = oidc-agent
 
-# Token type requested from oidc-agent (id or access, default id). Access tokens need
-# IAM_ACCESS_TOKEN_INCLUDE_AUTHN_INFO=true on the IAM side. oidc-agent asks you to approve
+# Token type requested from oidc-agent (id or access, default id). Your name and nickname
+# missing from access tokens are taken from the IAM userinfo endpoint and cached for an hour
+# in PANDA_TOKEN_DIR. oidc-agent asks you to approve
 # each ID token unless the account is loaded with
 #   oidc-add --always-allow-idtoken panda-<PANDA_AUTH_VO>
 #PANDA_OIDC_AGENT_TOKEN_TYPE = id

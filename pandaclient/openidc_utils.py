@@ -11,13 +11,17 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 # the token endpoint response (ID and refresh tokens) is kept in $PANDA_TOKEN_DIR/token, next to the
-# cached auth config and discovery pages
+# cached auth config and discovery pages and the cached userinfo of access tokens
 TOKEN_DIR_ENV = "PANDA_TOKEN_DIR"
 DEFAULT_TOKEN_DIR = "~/.token/panda"
 TOKEN_BASENAME = "token"
 CACHE_PREFIX = ".page_cache_"
 # where versions before PANDA_TOKEN_DIR kept the token
 LEGACY_TOKEN_BASENAME = ".token"
+# how long the userinfo of a user is reused before the userinfo endpoint is asked again
+USERINFO_CACHE_LIFETIME = datetime.timedelta(hours=1)
+# the userinfo claims panda-client uses; only these are kept, to leave as little personal data on disk as possible
+USERINFO_CLAIMS = ("sub", "name", "preferred_username", "groups", "wlcg.groups")
 
 
 # path of the token file used by older versions, or None if $PANDA_CONFIG_ROOT is not set
@@ -242,6 +246,53 @@ class OpenIdConnect_Utils:
             return False, f"code={e.code}. reason={e.reason}. description={e.read()}"
         except Exception as e:
             return False, str(e)
+
+    # get the user's claims from the userinfo endpoint with a bearer token, typically an access token
+    # that leaves them out. The answer is cached per user for USERINFO_CACHE_LIFETIME
+    def get_userinfo(self, token):
+        try:
+            sub = decode_id_token(token)["sub"]
+        except Exception as e:
+            return False, f"failed to get sub from the token: {e}"
+        s, o = self.fetch_page(self.auth_config_url)
+        if not s:
+            return False, f"Failed to get Auth configuration: {o}"
+        s, o = self.fetch_page(o["oidc_config_url"])
+        if not s:
+            return False, f"Failed to get endpoint configuration: {o}"
+        endpoint = o.get("userinfo_endpoint")
+        if not endpoint:
+            return False, "no userinfo_endpoint in the endpoint configuration"
+        path = os.path.join(self.token_dir, CACHE_PREFIX + str(uuid.uuid5(uuid.NAMESPACE_URL, f"{endpoint}#{sub}")))
+        if os.path.exists(path) and datetime.datetime.now() - datetime.datetime.fromtimestamp(os.path.getmtime(path)) < USERINFO_CACHE_LIFETIME:
+            try:
+                with open(path) as f:
+                    return True, json.load(f)
+            except Exception as e:
+                self.log_stream.debug(f"cached userinfo is corrupted: {e!s}")
+        if self.verbose:
+            self.log_stream.debug(f"fetching {endpoint}")
+        req = Request(endpoint)
+        req.add_header("Authorization", f"Bearer {token}")
+        req.add_header("Accept", "application/json")
+        try:
+            conn = urlopen(req, context=_get_ssl_context())
+            data = json.loads(conn.read().decode())
+        except HTTPError as e:
+            return False, f"code={e.code}. reason={e.reason}. description={e.read()}"
+        except Exception as e:
+            return False, str(e)
+        # the answer must be about the token's user (OpenID Connect Core 5.3.2)
+        if data.get("sub") != sub:
+            return False, f"sub in userinfo ({data.get('sub')}) does not match that of the token ({sub})"
+        claims = {k: data[k] for k in USERINFO_CLAIMS if k in data}
+        try:
+            _write_private(path, json.dumps(claims))
+        except OSError as e:
+            # not fatal: the endpoint is asked again next time
+            if self.verbose:
+                self.log_stream.debug(f"failed to cache userinfo in {path}: {e}")
+        return True, claims
 
     # check token expiry
     def check_token(self):
