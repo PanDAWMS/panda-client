@@ -201,13 +201,16 @@ class OpenIdConnect_Utils:
             return False, "aborted"
         return False, f"sign-in was not completed within {round(expires_in / 60)} minutes"
 
-    # refresh the tokens, returning the ID or access token
-    def refresh_token(self, token_endpoint, client_id, client_secret, refresh_token_string):
+    # refresh the tokens, returning the ID or access token. The audience is asked for again, since IAM
+    # may leave the one of the device code request out of refreshed access tokens
+    def refresh_token(self, token_endpoint, client_id, client_secret, refresh_token_string, audience=None):
         if self.verbose:
             self.log_stream.debug("refreshing token")
         data = {"client_id": client_id, "grant_type": "refresh_token", "refresh_token": refresh_token_string}
         if client_secret:
             data["client_secret"] = client_secret
+        if audience:
+            data["audience"] = audience
         rdata = urlencode(data).encode()
         req = Request(token_endpoint, rdata)
         req.add_header("content-type", "application/x-www-form-urlencoded")
@@ -362,7 +365,13 @@ class OpenIdConnect_Utils:
         endpoint_config = o
         # refresh token
         if refresh_token_string is not None:
-            s, o = self.refresh_token(endpoint_config["token_endpoint"], auth_config["client_id"], auth_config["client_secret"], refresh_token_string)
+            s, o = self.refresh_token(
+                endpoint_config["token_endpoint"],
+                auth_config["client_id"],
+                auth_config.get("client_secret"),
+                refresh_token_string,
+                audience=auth_config.get("audience"),
+            )
             # refreshed
             if s:
                 return True, o
@@ -380,7 +389,7 @@ class OpenIdConnect_Utils:
         else:
             interval = 5
         s, o = self.get_id_token(
-            endpoint_config["token_endpoint"], auth_config["client_id"], auth_config["client_secret"], o["device_code"], interval, o["expires_in"]
+            endpoint_config["token_endpoint"], auth_config["client_id"], auth_config.get("client_secret"), o["device_code"], interval, o["expires_in"]
         )
         if not s:
             return False, f"Failed to get {self.token_key}: {o}"

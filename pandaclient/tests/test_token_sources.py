@@ -226,6 +226,34 @@ class TestNativeTokenType(unittest.TestCase):
         # the whole response is kept, so the ID token is at hand too
         self.assertEqual(self.oidc("id").check_token()[:2], (True, self.id_token))
 
+    def refresh_body(self, **kwargs):
+        with mock.patch.object(openidc_utils, "urlopen") as urlopen:
+            urlopen.return_value.read.return_value = json.dumps(self.response).encode()
+            self.oidc("access").refresh_token("https://iam/token", "cid", None, "rt", **kwargs)
+        return urlopen.call_args[0][0].data.decode()
+
+    def test_refresh_asks_for_audience(self):
+        self.assertIn("audience=https%3A%2F%2Fpandaserver.example.org", self.refresh_body(audience=AUTH_CONFIG["audience"]))
+
+    def test_refresh_without_audience(self):
+        self.assertNotIn("audience", self.refresh_body())
+
+    def test_flow_refreshes_with_audience_of_auth_config(self):
+        # a public client: no client secret in the auth config
+        auth_config = {k: v for k, v in AUTH_CONFIG.items() if k != "client_secret"}
+        pages = {"https://x/auth.json": auth_config, AUTH_CONFIG["oidc_config_url"]: dict(ENDPOINT_CONFIG, token_endpoint="https://iam/token")}
+        self.write(dict(self.response, access_token=make_token(exp_in=60)))
+        oidc = self.oidc("access")
+        with mock.patch.object(oidc, "fetch_page", side_effect=lambda url: (True, pages[url])), mock.patch.object(openidc_utils, "urlopen") as urlopen:
+            urlopen.return_value.read.return_value = json.dumps(self.response).encode()
+            self.assertEqual(oidc.run_device_authorization_flow(), (True, self.access_token))
+        req = urlopen.call_args[0][0]
+        self.assertEqual(req.full_url, "https://iam/token")
+        body = req.data.decode()
+        self.assertIn("grant_type=refresh_token", body)
+        self.assertIn("audience=https%3A%2F%2Fpandaserver.example.org", body)
+        self.assertNotIn("client_secret", body)
+
     def test_device_flow_returns_access_token(self):
         with mock.patch.object(openidc_utils, "urlopen") as urlopen:
             urlopen.return_value.read.return_value = json.dumps(self.response).encode()
