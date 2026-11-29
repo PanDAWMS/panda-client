@@ -1587,8 +1587,7 @@ def get_user_name_from_token():
     if isinstance(token_info, dict) and "name" not in token_info:
         # typical of an access token from an IAM that leaves the user's identity out of access tokens
         PLogger.getPandaLogger().error(
-            "The token has no name claim. For access tokens, IAM needs IAM_ACCESS_TOKEN_INCLUDE_AUTHN_INFO=true "
-            f"and the profile scope"
+            "The token has no name claim. For access tokens, IAM needs IAM_ACCESS_TOKEN_INCLUDE_AUTHN_INFO=true and the profile scope"
         )
     try:
         name = " ".join([t[:1].upper() + t[1:].lower() for t in str(token_info["name"]).split()])

@@ -197,7 +197,7 @@ class OpenIdConnect_Utils:
     # refresh token
     def refresh_token(self, token_endpoint, client_id, client_secret, refresh_token_string):
         if self.verbose:
-            self.log_stream.debug("refreshing token")        
+            self.log_stream.debug("refreshing token")
         data = {"client_id": client_id, "grant_type": "refresh_token", "refresh_token": refresh_token_string}
         if client_secret:
             data["client_secret"] = client_secret
