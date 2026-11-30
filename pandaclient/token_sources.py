@@ -359,7 +359,7 @@ _token_cache = {}
 
 def _token_expiry(token):
     try:
-        return float(openidc_utils.decode_id_token(token)["exp"])
+        return float(openidc_utils.decode_jwt(token)["exp"])
     except Exception:
         return None
 

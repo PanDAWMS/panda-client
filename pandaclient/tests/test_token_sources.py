@@ -257,12 +257,12 @@ class TestNativeTokenType(unittest.TestCase):
     def test_device_flow_returns_access_token(self):
         with mock.patch.object(openidc_utils, "urlopen") as urlopen:
             urlopen.return_value.read.return_value = json.dumps(self.response).encode()
-            self.assertEqual(self.oidc("access").get_id_token("https://iam/token", "cid", None, "dc", 0, 60), (True, self.access_token))
+            self.assertEqual(self.oidc("access").get_token_by_device_code("https://iam/token", "cid", None, "dc", 0, 60), (True, self.access_token))
 
     def poll_body(self, **kwargs):
         with mock.patch.object(openidc_utils, "urlopen") as urlopen:
             urlopen.return_value.read.return_value = json.dumps(self.response).encode()
-            self.oidc("access").get_id_token("https://iam/token", "cid", None, "dc", 0, 60, **kwargs)
+            self.oidc("access").get_token_by_device_code("https://iam/token", "cid", None, "dc", 0, 60, **kwargs)
         return urlopen.call_args[0][0].data.decode()
 
     def test_device_flow_asks_for_audience(self):
@@ -609,18 +609,18 @@ class TestHttpClientToken(unittest.TestCase):
         self.use_source(source)
         for _ in range(2):
             client = Client._HttpClient()
-            client.get_id_token()
-            self.assertEqual(client.id_token, first)
+            client.get_oidc_token()
+            self.assertEqual(client.oidc_token, first)
         self.assertEqual(source.calls, [False])
-        client.get_id_token(force_new=True)
-        self.assertEqual(client.id_token, second)
+        client.get_oidc_token(force_new=True)
+        self.assertEqual(client.oidc_token, second)
         self.assertEqual(source.calls, [False, True])
 
     def test_token_near_expiry_renewed(self):
         source = FakeSource(make_token(exp_in=60), make_token())
         self.use_source(source)
-        Client._HttpClient().get_id_token()
-        Client._HttpClient().get_id_token()
+        Client._HttpClient().get_oidc_token()
+        Client._HttpClient().get_oidc_token()
         self.assertEqual(source.calls, [False, False])
 
     def test_static_token_first(self):
@@ -628,8 +628,8 @@ class TestHttpClientToken(unittest.TestCase):
         self.use_source(source)
         os.environ["PANDA_AUTH_ID_TOKEN"] = "static"
         client = Client._HttpClient()
-        client.get_id_token()
-        self.assertEqual(client.id_token, "static")
+        client.get_oidc_token()
+        self.assertEqual(client.oidc_token, "static")
         self.assertEqual(source.calls, [])
 
     def test_failure_exits(self):
@@ -637,7 +637,7 @@ class TestHttpClientToken(unittest.TestCase):
         source.get_token.return_value = (False, "no token")
         self.use_source(lambda *args, **kwargs: source)
         with self.assertRaises(SystemExit):
-            Client._HttpClient().get_id_token()
+            Client._HttpClient().get_oidc_token()
 
     def test_token_info_normalized(self):
         self.use_source(FakeSource(make_token(name="jane doe", **{"wlcg.groups": ["/atlas", "/atlas/production"]})))
@@ -705,10 +705,10 @@ class TestHttpClientToken(unittest.TestCase):
         source = FakeSource(first, second)
         self.use_source(source)
         client = Client._HttpClient()
-        client.get_id_token()
+        client.get_oidc_token()
         os.environ[token_sources.TOKEN_TYPE_ENV] = "id"
-        client.get_id_token()
-        self.assertEqual(client.id_token, second)
+        client.get_oidc_token()
+        self.assertEqual(client.oidc_token, second)
         self.assertEqual(source.calls, [False, False])
 
     def test_user_name_missing(self):
