@@ -10,14 +10,19 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-# the token endpoint response (ID and refresh tokens) is kept in $PANDA_TOKEN_DIR/token, next to the
-# cached auth config and discovery pages
+# the token endpoint response (ID, access and refresh tokens) is kept in $PANDA_TOKEN_DIR/token, next to the
+# cached auth config and discovery pages and the cached userinfo of access tokens
 TOKEN_DIR_ENV = "PANDA_TOKEN_DIR"
 DEFAULT_TOKEN_DIR = "~/.token/panda"
 TOKEN_BASENAME = "token"
 CACHE_PREFIX = ".page_cache_"
 # where versions before PANDA_TOKEN_DIR kept the token
 LEGACY_TOKEN_BASENAME = ".token"
+# how long the userinfo of a user is reused before the userinfo endpoint is asked again
+USERINFO_CACHE_LIFETIME = datetime.timedelta(hours=1)
+# the user claims panda-client uses; only these are taken from userinfo or an ID token, and kept on disk, to
+# leave as little personal data there as possible
+USER_CLAIMS = ("sub", "name", "preferred_username", "groups", "wlcg.groups")
 
 
 # path of the token file used by older versions, or None if $PANDA_CONFIG_ROOT is not set
@@ -88,9 +93,11 @@ def decode_id_token(enc):
 
 # utility class
 class OpenIdConnect_Utils:
-    # constructor
-    def __init__(self, auth_config_url, token_dir=None, log_stream=None, verbose=False):
+    # constructor. token_type is the type of token handed out, "id" or "access"
+    def __init__(self, auth_config_url, token_dir=None, log_stream=None, verbose=False, token_type="id"):
         self.auth_config_url = auth_config_url
+        # key of the token in the token endpoint response
+        self.token_key = f"{token_type}_token"
         self.log_stream = log_stream
         self.verbose = verbose
         explicit_dir = token_dir is not None
@@ -147,10 +154,10 @@ class OpenIdConnect_Utils:
         except Exception as e:
             return False, str(e)
 
-    # get ID token, polling the token endpoint until the user has signed in or the device code expires
+    # get the ID or access token, polling the token endpoint until the user has signed in or the device code expires
     def get_id_token(self, token_endpoint, client_id, client_secret, device_code, interval, expires_in):
         if self.verbose:
-            self.log_stream.debug("getting ID token")
+            self.log_stream.debug(f"getting {self.token_key}")
         deadline = time.monotonic() + expires_in
         data = {
             "client_id": client_id,
@@ -169,9 +176,9 @@ class OpenIdConnect_Utils:
                     text = conn.read().decode()
                     if self.verbose:
                         self.log_stream.debug(text)
-                    id_token = json.loads(text)["id_token"]
+                    token = json.loads(text)[self.token_key]
                     self.write_token(text)
-                    return True, id_token
+                    return True, token
                 except HTTPError as e:
                     text = e.read()
                     try:
@@ -194,13 +201,16 @@ class OpenIdConnect_Utils:
             return False, "aborted"
         return False, f"sign-in was not completed within {round(expires_in / 60)} minutes"
 
-    # refresh token
-    def refresh_token(self, token_endpoint, client_id, client_secret, refresh_token_string):
+    # refresh the tokens, returning the ID or access token. The audience is asked for again, since IAM
+    # may leave the one of the device code request out of refreshed access tokens
+    def refresh_token(self, token_endpoint, client_id, client_secret, refresh_token_string, audience=None):
         if self.verbose:
             self.log_stream.debug("refreshing token")
         data = {"client_id": client_id, "grant_type": "refresh_token", "refresh_token": refresh_token_string}
         if client_secret:
             data["client_secret"] = client_secret
+        if audience:
+            data["audience"] = audience
         rdata = urlencode(data).encode()
         req = Request(token_endpoint, rdata)
         req.add_header("content-type", "application/x-www-form-urlencoded")
@@ -209,9 +219,9 @@ class OpenIdConnect_Utils:
             text = conn.read().decode()
             if self.verbose:
                 self.log_stream.debug(text)
-            id_token = json.loads(text)["id_token"]
+            token = json.loads(text)[self.token_key]
             self.write_token(text)
-            return True, id_token
+            return True, token
         except HTTPError as e:
             return False, f"code={e.code}. reason={e.reason}. description={e.read()}"
         except Exception as e:
@@ -243,7 +253,54 @@ class OpenIdConnect_Utils:
         except Exception as e:
             return False, str(e)
 
-    # check token expiry
+    # get the user's claims from the userinfo endpoint with a bearer token, typically an access token
+    # that leaves them out. The answer is cached per user for USERINFO_CACHE_LIFETIME
+    def get_userinfo(self, token):
+        try:
+            sub = decode_id_token(token)["sub"]
+        except Exception as e:
+            return False, f"failed to get sub from the token: {e}"
+        s, o = self.fetch_page(self.auth_config_url)
+        if not s:
+            return False, f"Failed to get Auth configuration: {o}"
+        s, o = self.fetch_page(o["oidc_config_url"])
+        if not s:
+            return False, f"Failed to get endpoint configuration: {o}"
+        endpoint = o.get("userinfo_endpoint")
+        if not endpoint:
+            return False, "no userinfo_endpoint in the endpoint configuration"
+        path = os.path.join(self.token_dir, CACHE_PREFIX + str(uuid.uuid5(uuid.NAMESPACE_URL, f"{endpoint}#{sub}")))
+        if os.path.exists(path) and datetime.datetime.now() - datetime.datetime.fromtimestamp(os.path.getmtime(path)) < USERINFO_CACHE_LIFETIME:
+            try:
+                with open(path) as f:
+                    return True, json.load(f)
+            except Exception as e:
+                self.log_stream.debug(f"cached userinfo is corrupted: {e!s}")
+        if self.verbose:
+            self.log_stream.debug(f"fetching {endpoint}")
+        req = Request(endpoint)
+        req.add_header("Authorization", f"Bearer {token}")
+        req.add_header("Accept", "application/json")
+        try:
+            conn = urlopen(req, context=_get_ssl_context())
+            data = json.loads(conn.read().decode())
+        except HTTPError as e:
+            return False, f"code={e.code}. reason={e.reason}. description={e.read()}"
+        except Exception as e:
+            return False, str(e)
+        # the answer must be about the token's user (OpenID Connect Core 5.3.2)
+        if data.get("sub") != sub:
+            return False, f"sub in userinfo ({data.get('sub')}) does not match that of the token ({sub})"
+        claims = {k: data[k] for k in USER_CLAIMS if k in data}
+        try:
+            _write_private(path, json.dumps(claims))
+        except OSError as e:
+            # not fatal: the endpoint is asked again next time
+            if self.verbose:
+                self.log_stream.debug(f"failed to cache userinfo in {path}: {e}")
+        return True, claims
+
+    # check expiry of the ID or access token in the token file
     def check_token(self):
         token_file = self.get_token_path()
         if os.path.exists(token_file):
@@ -251,9 +308,13 @@ class OpenIdConnect_Utils:
                 if self.verbose:
                     self.log_stream.debug(f"check {token_file}")
                 try:
-                    # decode ID token
                     data = json.load(f)
-                    dec = decode_id_token(data["id_token"])
+                    # a response without the token of this type is refreshed rather than signing in again
+                    if self.token_key not in data and "refresh_token" in data:
+                        if self.verbose:
+                            self.log_stream.debug(f"no {self.token_key} in {token_file}. to refresh token")
+                        return False, data["refresh_token"], None
+                    dec = decode_id_token(data[self.token_key])
                     if self.verbose:
                         exp_time = datetime.datetime.fromtimestamp(dec["exp"], datetime.timezone.utc)
                         self.log_stream.debug(f"token expiration time : {exp_time.strftime('%Y-%m-%d %H:%M:%S')} UTC")
@@ -268,12 +329,21 @@ class OpenIdConnect_Utils:
                         # return valid token
                         if self.verbose:
                             self.log_stream.debug("valid token is available")
-                        return True, data["id_token"], dec
+                        return True, data[self.token_key], dec
                 except Exception as e:
                     self.log_stream.error(f"failed to decode cached token with {e}")
         if self.verbose:
             self.log_stream.debug("cached token unavailable")
         return False, None, None
+
+    # claims of the ID token in the token file, which comes in the same response as the access token. An expired
+    # one still tells who the user is. None if unavailable
+    def get_id_token_claims(self):
+        try:
+            with open(self.get_token_path()) as f:
+                return decode_id_token(json.load(f)["id_token"])
+        except Exception:
+            return None
 
     # run device authorization flow
     def run_device_authorization_flow(self):
@@ -295,7 +365,13 @@ class OpenIdConnect_Utils:
         endpoint_config = o
         # refresh token
         if refresh_token_string is not None:
-            s, o = self.refresh_token(endpoint_config["token_endpoint"], auth_config["client_id"], auth_config["client_secret"], refresh_token_string)
+            s, o = self.refresh_token(
+                endpoint_config["token_endpoint"],
+                auth_config["client_id"],
+                auth_config.get("client_secret"),
+                refresh_token_string,
+                audience=auth_config.get("audience"),
+            )
             # refreshed
             if s:
                 return True, o
@@ -306,17 +382,17 @@ class OpenIdConnect_Utils:
         s, o = self.get_device_code(endpoint_config["device_authorization_endpoint"], auth_config["client_id"], auth_config["audience"], jwt_profile)
         if not s:
             return False, f"Failed to get device code: {o}"
-        # get ID token
+        # get the token
         self.log_stream.info(f"Please go to {o['verification_uri_complete']} and sign in. Waiting until authentication is completed (Ctrl-C to abort)")
         if "interval" in o:
             interval = o["interval"]
         else:
             interval = 5
         s, o = self.get_id_token(
-            endpoint_config["token_endpoint"], auth_config["client_id"], auth_config["client_secret"], o["device_code"], interval, o["expires_in"]
+            endpoint_config["token_endpoint"], auth_config["client_id"], auth_config.get("client_secret"), o["device_code"], interval, o["expires_in"]
         )
         if not s:
-            return False, f"Failed to get ID token: {o}"
+            return False, f"Failed to get {self.token_key}: {o}"
         self.log_stream.info("All set")
         return True, o
 
