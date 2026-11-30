@@ -9,7 +9,7 @@ $PANDA_TOKEN_SOURCE selects where the bearer token sent to the PanDA server come
     server accepts its tokens like those of the native flow. Without an agent reachable
     through $OIDC_SOCK, one is taken from oidc-agent-service.
 
-$PANDA_TOKEN_TYPE picks "id" (default) or "access" tokens, for every source.
+$PANDA_TOKEN_TYPE picks "access" (default) or "id" tokens, for every source.
 
 Each source returns a token string of that type; callers decode its claims the same way. User
 claims an access token leaves out (name, preferred_username) are taken from the ID token the
@@ -35,6 +35,7 @@ TOKEN_SOURCE_ENV = "PANDA_TOKEN_SOURCE"
 DEFAULT_TOKEN_SOURCE = "native"
 TOKEN_TYPE_ENV = "PANDA_TOKEN_TYPE"
 TOKEN_TYPES = ("id", "access")
+DEFAULT_TOKEN_TYPE = "access"
 OIDC_AGENT_ACCOUNT_PREFIX = "panda-"
 
 # a token is renewed when less than this is left before it expires; same margin as
@@ -323,7 +324,7 @@ def get_oidc_agent_account(auth_vo):
 
 def get_token_type():
     """Get the token type requested from the source, from $PANDA_TOKEN_TYPE; check it against TOKEN_TYPES"""
-    return os.environ.get(TOKEN_TYPE_ENV) or "id"
+    return os.environ.get(TOKEN_TYPE_ENV) or DEFAULT_TOKEN_TYPE
 
 
 # whether an agent answers on the socket at path; a socket file left by a dead agent does not

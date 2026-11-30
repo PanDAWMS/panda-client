@@ -306,14 +306,14 @@ class TestNativeTokenSource(unittest.TestCase):
         self.utils = utils
         return oidc
 
-    def test_id_token_by_default(self):
-        self.get_token(False)
-        self.assertEqual(self.utils.call_args[1]["token_type"], "id")
-
-    def test_access_token(self):
-        os.environ[token_sources.TOKEN_TYPE_ENV] = "access"
+    def test_access_token_by_default(self):
         self.get_token(False)
         self.assertEqual(self.utils.call_args[1]["token_type"], "access")
+
+    def test_id_token(self):
+        os.environ[token_sources.TOKEN_TYPE_ENV] = "id"
+        self.get_token(False)
+        self.assertEqual(self.utils.call_args[1]["token_type"], "id")
 
     def test_invalid_token_type(self):
         os.environ[token_sources.TOKEN_TYPE_ENV] = "refresh"
@@ -367,17 +367,17 @@ class TestOidcAgentTokenSource(unittest.TestCase):
         self.assertEqual(token_sources.get_oidc_agent_account("atlas"), "panda-atlas")
         self.assertEqual(token_sources.get_oidc_agent_account("atlas:production"), "panda-atlas.production")
 
-    def test_id_token_by_default(self):
+    def test_access_token_by_default(self):
         commands = FakeCommands()
         self.assertEqual(self.get_token(commands), (True, commands.token))
-        self.assertEqual(commands.called("oidc-token"), [["oidc-token", "--time=300", "--id-token", "panda-atlas"]])
+        self.assertEqual(commands.called("oidc-token"), [["oidc-token", "--time=300", "panda-atlas"]])
         self.assertEqual(commands.called("oidc-gen"), [])
 
-    def test_access_token(self):
-        os.environ[token_sources.TOKEN_TYPE_ENV] = "access"
+    def test_id_token(self):
+        os.environ[token_sources.TOKEN_TYPE_ENV] = "id"
         commands = FakeCommands()
         self.get_token(commands)
-        self.assertEqual(commands.called("oidc-token"), [["oidc-token", "--time=300", "panda-atlas"]])
+        self.assertEqual(commands.called("oidc-token"), [["oidc-token", "--time=300", "--id-token", "panda-atlas"]])
 
     def test_force_new(self):
         commands = FakeCommands()
@@ -398,6 +398,7 @@ class TestOidcAgentTokenSource(unittest.TestCase):
         self.assertIn("oidc-add not found in PATH", o)
 
     def test_oidc_token_failure_hints(self):
+        os.environ[token_sources.TOKEN_TYPE_ENV] = "id"
         s, o = self.get_token(FakeCommands(fail=("oidc-token",)))
         self.assertFalse(s)
         self.assertIn("exit code 1", o)
@@ -650,7 +651,7 @@ class TestHttpClientToken(unittest.TestCase):
         self.use_source(source)
         client = Client._HttpClient()
         client.get_id_token()
-        os.environ[token_sources.TOKEN_TYPE_ENV] = "access"
+        os.environ[token_sources.TOKEN_TYPE_ENV] = "id"
         client.get_id_token()
         self.assertEqual(client.id_token, second)
         self.assertEqual(source.calls, [False, False])

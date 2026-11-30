@@ -21,7 +21,7 @@ supports two auth modes, selected via $PANDA_AUTH:
     obtained from the source selected by $PANDA_TOKEN_SOURCE (see token_sources):
     openidc_utils' device-authorization flow by default, which keeps the token
     in $PANDA_TOKEN_DIR (default ~/.token/panda), or oidc-agent. $PANDA_TOKEN_TYPE
-    selects ID (default) or access tokens.
+    selects access (default) or ID tokens.
 
 Server locations come from $PANDA_URL/$PANDA_URL_SSL/$PANDACACHE_URL, falling
 back to the ATLAS production servers at CERN when unset.
