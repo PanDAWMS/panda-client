@@ -330,7 +330,7 @@ class _HttpClient:
         self.ssl_key = ""
 
         # auth mode
-        self.id_token = None
+        self.oidc_token = None
         self.auth_vo = None
         self.token_source = None
         if use_oidc():
@@ -391,8 +391,8 @@ class _HttpClient:
             token_sources.cache_token(cache_key, o)
         return s, o
 
-    def get_id_token(self, force_new=False):
-        """Populate self.id_token with the bearer token for OIDC auth, which may be an ID or an access token
+    def get_oidc_token(self, force_new=False):
+        """Populate self.oidc_token with the bearer token for OIDC auth, which may be an ID or an access token
 
         args:
            force_new: True to discard any cached token and have the token source get a new one
@@ -403,7 +403,7 @@ class _HttpClient:
         if not s:
             PLogger.getPandaLogger().error(o)
             sys.exit(EC_Failed)
-        self.id_token = o
+        self.oidc_token = o
         return True
 
     def get_token_info(self):
@@ -425,7 +425,7 @@ class _HttpClient:
             return None
         token = o
         try:
-            claims = token_sources.normalize_claims(openidc_utils.decode_id_token(token))
+            claims = token_sources.normalize_claims(openidc_utils.decode_jwt(token))
         except Exception as e:
             tmp_log.error(f"failed to decode the token: {e}")
             return None
@@ -506,15 +506,15 @@ class _HttpClient:
         return context
 
     def _auth_headers(self):
-        """Build the Authorization/Origin headers for OIDC auth, refreshing self.id_token as needed
+        """Build the Authorization/Origin headers for OIDC auth, refreshing self.oidc_token as needed
 
         returns:
            a headers dict; empty for voms auth, since that authenticates via client cert instead
         """
         headers = {}
         if self.auth_mode == "oidc":
-            self.get_id_token()
-            headers["Authorization"] = f"Bearer {self.id_token}"
+            self.get_oidc_token()
+            headers["Authorization"] = f"Bearer {self.oidc_token}"
             headers["Origin"] = self.auth_vo
         return headers
 
@@ -1627,19 +1627,19 @@ def get_user_name_from_token():
 
 
 def get_new_token(verbose=False):
-    """Get new ID token
+    """Get a new token for OIDC auth, which may be an ID or an access token as selected by $PANDA_TOKEN_TYPE
 
     args:
       verbose: True to see verbose message
 
     returns:
-      a string of ID token. None if failed
+      a string of the token. None if failed
 
     """
     client = _HttpClient()
     client.verbose = verbose
-    if client.get_id_token(force_new=True):
-        return client.id_token
+    if client.get_oidc_token(force_new=True):
+        return client.oidc_token
     return None
 
 

@@ -191,6 +191,16 @@ class OidcAgentTokenSource(TokenSource):
         args = ["oidc-token", f"--time={MIN_VALID_SECONDS}"]
         if token_type == "id":
             args.append("--id-token")
+        else:
+            # the audience set with oidc-gen --aud only goes into the device code request, which IAM ignores for
+            # it, and oidc-token does not ask for it when refreshing. With --aud, oidc-agent refreshes on every
+            # call instead of reusing the token; the in-process cache keeps that to about once per process
+            s, o = self._get_server_configs()
+            if not s:
+                return False, o
+            auth_config, _ = o
+            if auth_config.get("audience"):
+                args.append(f"--aud={auth_config['audience']}")
         if force_new:
             args.append("--force-new")
         args.append(self.account)
@@ -349,7 +359,7 @@ _token_cache = {}
 
 def _token_expiry(token):
     try:
-        return float(openidc_utils.decode_id_token(token)["exp"])
+        return float(openidc_utils.decode_jwt(token)["exp"])
     except Exception:
         return None
 

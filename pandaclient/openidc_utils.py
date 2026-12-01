@@ -84,7 +84,7 @@ def build_scopes(jwt_profile):
 
 
 # decode the payload of a JWT (ID or access token) without verifying it
-def decode_id_token(enc):
+def decode_jwt(enc):
     enc = enc.split(".")[1]
     enc += "=" * (-len(enc) % 4)
     dec = json.loads(base64.urlsafe_b64decode(enc.encode()))
@@ -132,12 +132,15 @@ class OpenIdConnect_Utils:
     def write_token(self, text):
         _write_private(self.get_token_path(), text)
 
-    # get device code
+    # get device code. The audience is also asked for here for servers taking it from this request, although
+    # IAM ignores it (see get_token_by_device_code)
     def get_device_code(self, device_auth_endpoint, client_id, audience, jwt_profile):
         if self.verbose:
             self.log_stream.debug("getting device code")
         scopes = build_scopes(jwt_profile)
-        data = {"client_id": client_id, "scope": scopes, "audience": audience}  # iam",
+        data = {"client_id": client_id, "scope": scopes}
+        if audience:
+            data["audience"] = audience
         rdata = urlencode(data).encode()
         if self.verbose:
             self.log_stream.debug(f"request url: {device_auth_endpoint} data: {rdata}")
@@ -154,8 +157,10 @@ class OpenIdConnect_Utils:
         except Exception as e:
             return False, str(e)
 
-    # get the ID or access token, polling the token endpoint until the user has signed in or the device code expires
-    def get_id_token(self, token_endpoint, client_id, client_secret, device_code, interval, expires_in):
+    # get the ID or access token, polling the token endpoint until the user has signed in or the device code expires.
+    # The audience is asked for in this request, since IAM takes the audience of access tokens only from the token
+    # request and drops the one of the device code request
+    def get_token_by_device_code(self, token_endpoint, client_id, client_secret, device_code, interval, expires_in, audience=None):
         if self.verbose:
             self.log_stream.debug(f"getting {self.token_key}")
         deadline = time.monotonic() + expires_in
@@ -166,6 +171,8 @@ class OpenIdConnect_Utils:
         }
         if client_secret:
             data["client_secret"] = client_secret
+        if audience:
+            data["audience"] = audience
         rdata = urlencode(data).encode()
         req = Request(token_endpoint, rdata)
         req.add_header("content-type", "application/x-www-form-urlencoded")
@@ -202,7 +209,7 @@ class OpenIdConnect_Utils:
         return False, f"sign-in was not completed within {round(expires_in / 60)} minutes"
 
     # refresh the tokens, returning the ID or access token. The audience is asked for again, since IAM
-    # may leave the one of the device code request out of refreshed access tokens
+    # takes it only from the token request, as in get_token_by_device_code
     def refresh_token(self, token_endpoint, client_id, client_secret, refresh_token_string, audience=None):
         if self.verbose:
             self.log_stream.debug("refreshing token")
@@ -257,7 +264,7 @@ class OpenIdConnect_Utils:
     # that leaves them out. The answer is cached per user for USERINFO_CACHE_LIFETIME
     def get_userinfo(self, token):
         try:
-            sub = decode_id_token(token)["sub"]
+            sub = decode_jwt(token)["sub"]
         except Exception as e:
             return False, f"failed to get sub from the token: {e}"
         s, o = self.fetch_page(self.auth_config_url)
@@ -314,7 +321,7 @@ class OpenIdConnect_Utils:
                         if self.verbose:
                             self.log_stream.debug(f"no {self.token_key} in {token_file}. to refresh token")
                         return False, data["refresh_token"], None
-                    dec = decode_id_token(data[self.token_key])
+                    dec = decode_jwt(data[self.token_key])
                     if self.verbose:
                         exp_time = datetime.datetime.fromtimestamp(dec["exp"], datetime.timezone.utc)
                         self.log_stream.debug(f"token expiration time : {exp_time.strftime('%Y-%m-%d %H:%M:%S')} UTC")
@@ -341,7 +348,7 @@ class OpenIdConnect_Utils:
     def get_id_token_claims(self):
         try:
             with open(self.get_token_path()) as f:
-                return decode_id_token(json.load(f)["id_token"])
+                return decode_jwt(json.load(f)["id_token"])
         except Exception:
             return None
 
@@ -379,7 +386,7 @@ class OpenIdConnect_Utils:
                 self.log_stream.debug(f"failed to refresh token: {o}")
         # get device code
         jwt_profile = auth_config.get("jwt_profile")
-        s, o = self.get_device_code(endpoint_config["device_authorization_endpoint"], auth_config["client_id"], auth_config["audience"], jwt_profile)
+        s, o = self.get_device_code(endpoint_config["device_authorization_endpoint"], auth_config["client_id"], auth_config.get("audience"), jwt_profile)
         if not s:
             return False, f"Failed to get device code: {o}"
         # get the token
@@ -388,8 +395,14 @@ class OpenIdConnect_Utils:
             interval = o["interval"]
         else:
             interval = 5
-        s, o = self.get_id_token(
-            endpoint_config["token_endpoint"], auth_config["client_id"], auth_config.get("client_secret"), o["device_code"], interval, o["expires_in"]
+        s, o = self.get_token_by_device_code(
+            endpoint_config["token_endpoint"],
+            auth_config["client_id"],
+            auth_config.get("client_secret"),
+            o["device_code"],
+            interval,
+            o["expires_in"],
+            audience=auth_config.get("audience"),
         )
         if not s:
             return False, f"Failed to get {self.token_key}: {o}"
