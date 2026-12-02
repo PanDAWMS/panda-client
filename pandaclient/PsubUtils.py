@@ -61,6 +61,16 @@ def check_proxy(verbose, voms_role, refresh_info=False, generate_new=True):
     if status == 0:
         if voms_role is None:
             return True
+        # tokens and x509 without grid tools give no VOMS attributes to check
+        if Client.use_oidc():
+            PLogger.getPandaLogger().warning(
+                f"--voms {voms_role} is ignored with token authentication. Set PANDA_AUTH_VO to <vo>:<role> to use a role, "
+                f"the server then checks the token's groups for it"
+            )
+            return True
+        if Client.use_x509_no_grid():
+            PLogger.getPandaLogger().warning(f"--voms {voms_role} cannot be checked without grid tools")
+            return True
         # check role
         for tmpItem in out.split("\n"):
             if not tmpItem.startswith("attribute"):
