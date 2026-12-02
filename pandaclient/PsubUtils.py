@@ -55,9 +55,47 @@ def get_proxy_info(force, verbose):
     return cacheVomsInfo
 
 
+# convert a VOMS role to the OIDC group, as the separator is "." for ATLAS and "/" for others,
+# e.g. atlas:/atlas/phys-higgs/Role=production -> atlas.phys-higgs.production or atlas/phys-higgs/production
+def convert_voms_role_to_groups(voms_role):
+    fqan = voms_role.split(":")[-1].strip()
+    items = [item.removeprefix("Role=") for item in fqan.split("/") if item and item != "Role=NULL" and not item.startswith("Capability=")]
+    return [".".join(items), "/".join(items)]
+
+
 # new proxy check
 def check_proxy(verbose, voms_role, refresh_info=False, generate_new=True):
     status, out = get_proxy_info(refresh_info, verbose)
+    tmpLog = PLogger.getPandaLogger()
+    if Client.use_oidc() or Client.use_x509_no_grid():
+        if status != 0:
+            if not generate_new or not Client.use_oidc():
+                return False
+            # get a new token, which exits on failure
+            tmpLog.info("Need to get a new token")
+            Client.get_new_token(verbose)
+            status, out = get_proxy_info(True, verbose)
+            if status != 0:
+                return False
+        if voms_role is None:
+            return True
+        if Client.use_x509_no_grid():
+            tmpLog.warning(f"VOMS role {voms_role} is ignored with PANDA_AUTH={os.environ['PANDA_AUTH']}")
+            return True
+        # check groups without getting a new token, since the token has all groups of the user anyway
+        token_groups = out[1] or []
+        missing_roles = [
+            role for role in voms_role.split(",") if role.strip() and not any(group in token_groups for group in convert_voms_role_to_groups(role))
+        ]
+        if not missing_roles:
+            return True
+        tmpLog.error(
+            f"{', '.join(missing_roles)} not found in the groups of the token: {', '.join(token_groups) or 'none'}. "
+            "Please request the membership in IAM or remove it from --voms"
+        )
+        if not generate_new:
+            return False
+        sys.exit(MiscUtils.EC_Config)
     if status == 0:
         if voms_role is None:
             return True
@@ -68,12 +106,11 @@ def check_proxy(verbose, voms_role, refresh_info=False, generate_new=True):
             role = voms_role.split(":")[-1]
             if role in tmpItem:
                 return True
-    if not generate_new or Client.use_oidc() or Client.use_x509_no_grid():
+    if not generate_new:
         return False
     # generate proxy
     import getpass
 
-    tmpLog = PLogger.getPandaLogger()
     tmpLog.info("Need to generate a grid proxy")
     gridPassPhrase = getpass.getpass("Enter GRID pass phrase for this identity:\n").replace("$", r"\$").replace('"', r"\"")
     grid_setup_command = Client.build_grid_setup_command()
@@ -193,15 +230,23 @@ def checkOutDsName(outDS, official, nickName="", mergeOutput=False, verbose=Fals
         if Client.use_oidc():
             if verbose:
                 print("== check roles ==")
-            for tmpLine in output[1]:
+            for tmpLine in output[1] or []:
                 if verbose:
                     print(tmpLine)
-                tmpItems = tmpLine.split("/")
-                if len(tmpItems) != 2:
-                    continue
-                tmpVO, tmpRole = tmpLine.split("/")
-                if tmpRole == role_name:
-                    prodGroups.append(tmpVO)
+                # vo/role for most VOs, while ATLAS uses vo.group.role
+                if "/" in tmpLine:
+                    tmpItems = tmpLine.split("/")
+                    if len(tmpItems) != 2:
+                        continue
+                    tmpGroup, tmpRole = tmpItems
+                else:
+                    tmpItems = tmpLine.split(".")
+                    if len(tmpItems) != 3:
+                        continue
+                    tmpVO, tmpGroup, tmpRole = tmpItems
+                # ignore atlas production role as with X509
+                if tmpRole == role_name and tmpGroup not in ["atlas"]:
+                    prodGroups.append(tmpGroup)
         else:
             for tmpLine in output.split("\n"):
                 match = re.search("/([^/]+)/Role=production", tmpLine)
