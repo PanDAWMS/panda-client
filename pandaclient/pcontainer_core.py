@@ -4,6 +4,8 @@ import os
 import subprocess
 import tempfile
 
+from pandaclient import MiscUtils
+
 
 # make arg parse with option definitions
 def make_arg_parse():
@@ -100,7 +102,7 @@ def make_arg_parse():
         action="store",
         dest="priority",
         default=None,
-        type=int,
+        type=MiscUtils.user_task_priority,
         help="Set priority of the task (1000 by default). The value must be between 900 and 1100. "
         "Note that priorities of tasks are relevant only in "
         "each user's share, i.e., your tasks cannot jump over other user's tasks "

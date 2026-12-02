@@ -797,7 +797,7 @@ _COMMON_ARGS = [
             action="store",
             dest="priority",
             default=None,
-            type=int,
+            type=MiscUtils.user_task_priority,
             help="Set priority of the task (1000 by default). The value must be between 900 and 1100. "
             "Note that priorities of tasks are relevant only in "
             "each user's share, i.e., your tasks cannot jump over other user's tasks "
@@ -945,9 +945,10 @@ def load_json_options(options, key_aliases=None, special_keys=(), unknown_key_ex
 
 
 def process_common_options(options, tmp_log):
-    """Check and normalize the site, memory, and input options which pathena and prun handle the same way
+    """Check and normalize the priority, site, memory, and input options which pathena and prun handle the same way
 
-    Exits with 0 when the user declines the warning about a large memory request.
+    Exits with EC_Config when the priority is out of range, and with 0 when the user declines
+    the warning about a large memory request.
 
     args:
         options: parsed options namespace, modified in place
@@ -957,6 +958,14 @@ def process_common_options(options, tmp_log):
     """
     # PsubUtils is imported lazily since it imports Client, which resolves the cache server via DNS
     from pandaclient import PsubUtils
+
+    # task priority. Checked again here since --loadJson sets options without the argparse type
+    if options.priority is not None:
+        try:
+            options.priority = MiscUtils.user_task_priority(options.priority)
+        except argparse.ArgumentTypeError as e:
+            tmp_log.error(f"--priority {e}")
+            sys.exit(MiscUtils.EC_Config)
 
     # warning for PQ
     PsubUtils.get_warning_for_pq(options.site, options.excludedSite, tmp_log)

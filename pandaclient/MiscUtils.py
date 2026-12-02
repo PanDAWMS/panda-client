@@ -1,3 +1,4 @@
+import argparse
 import datetime
 import json
 import os
@@ -32,6 +33,29 @@ EC_Extractor = 30
 EC_Post = 50
 EC_Archive = 60
 EC_Submit = 90
+
+# range of task priorities users can set. JEDI resets values outside it to the default 1000
+MIN_USER_TASK_PRIORITY = 900
+MAX_USER_TASK_PRIORITY = 1100
+
+
+def user_task_priority(value):
+    """argparse type for --priority: an integer between MIN_USER_TASK_PRIORITY and MAX_USER_TASK_PRIORITY
+
+    args:
+        value: the option value as given on the command line
+
+    returns:
+        the priority as an int. Raises argparse.ArgumentTypeError when it is not an integer or out of range
+    """
+    try:
+        priority = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid int value: '{value}'")
+    if not MIN_USER_TASK_PRIORITY <= priority <= MAX_USER_TASK_PRIORITY:
+        raise argparse.ArgumentTypeError(f"{priority} is out of range, it must be between {MIN_USER_TASK_PRIORITY} and {MAX_USER_TASK_PRIORITY}")
+    return priority
+
 
 # options obsolete in both pathena and prun
 COMMON_OBSOLETE_OPTIONS = [
