@@ -101,7 +101,8 @@ CASES = {
         "s.tgz",
     ],
     "container_no_direct_exec": IN + ["--outputs", "o.root", "--containerImage", "docker://busybox", "--wrapExecInContainer"],
-    "vo_and_misc": IN + ["--outputs", "o.root", "--vo", "wlcg", "--workingGroup", "vo.example.org:production", "--msgDriven", "--useSecrets", "--noSeparateLog"],
+    "vo_and_misc": IN
+    + ["--outputs", "o.root", "--vo", "wlcg", "--workingGroup", "vo.example.org:production", "--msgDriven", "--useSecrets", "--noSeparateLog"],
     "dbr_in_exec": IN + ["--outputs", "o.root", "--exec", "run.sh %DB:ddo.000001.Atlas.Ideal.DBRelease.v100:DBRelease-100.tar.gz %IN"],
     "dbrelease_opt": IN + ["--outputs", "o.root", "--dbRelease", "ddo.000001.Atlas.Ideal.DBRelease.v100:DBRelease-100.tar.gz"],
     "rndm": ["--exec", "gen.sh %RNDM:100", "--outputs", "o.root", "--nJobs", "5"],
