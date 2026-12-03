@@ -395,6 +395,12 @@ def main(get_taskparams=False, ext_args=None, dry_mode=False):
         taskParamMap["noEmail"] = True
     if options.workingGroup is not None:
         taskParamMap["workingGroup"] = options.workingGroup
+    # working group of official dataset
+    if options.official:
+        tmpStr = PsubUtils.set_official_working_group(taskParamMap, options.outDS)
+        if tmpStr:
+            tmpLog.error(tmpStr)
+            sys.exit(1)
     taskParamMap["coreCount"] = 1
     if options.site is not None:
         if "," in options.site:

@@ -633,7 +633,7 @@ def _build_task_params(
         task parameter map. Exits with EC_Config on invalid --outputs
     """
     # imported here as in main: importing Client resolves the panda cache host
-    from pandaclient import AthenaUtils, Client
+    from pandaclient import AthenaUtils, Client, PsubUtils
 
     task_param_map = {}
     if options.containerImage != "" and not options.alrb:
@@ -664,7 +664,7 @@ def _build_task_params(
         task_param_map["messageDriven"] = True
     if options.workingGroup is not None:
         # remove role
-        task_param_map["workingGroup"] = options.workingGroup.split(".")[0].split(":")[0]
+        task_param_map["workingGroup"] = PsubUtils.strip_vo_role(options.workingGroup)
     task_param_map["nMaxFilesPerJob"] = options.maxNFilesPerJob
     if options.useSecrets:
         task_param_map["useSecrets"] = True
@@ -1242,6 +1242,13 @@ def main(get_taskparams=False, ext_args=None, dry_mode=False, get_options=False)
             tmp_output = f"invalid output datasetname:{options.outDS}"
             tmp_log.error(tmp_output)
             exit_code = MiscUtils.EC_Config
+        # working group of official dataset
+        if exit_code == 0 and options.official:
+            err_msg = PsubUtils.set_official_working_group(new_task_param_map, options.outDS)
+            if err_msg:
+                tmp_output = err_msg
+                tmp_log.error(tmp_output)
+                exit_code = MiscUtils.EC_Config
         # check task parameters
         if exit_code == 0:
             exit_code, tmp_output = PsubUtils.checkTaskParam(new_task_param_map, options.unlimitNumOutputs)

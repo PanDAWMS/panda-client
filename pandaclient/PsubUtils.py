@@ -55,9 +55,62 @@ def get_proxy_info(force, verbose):
     return cacheVomsInfo
 
 
+# convert a VOMS role to the OIDC group, e.g. atlas:/atlas/phys-higgs/Role=production -> atlas/phys-higgs/production
+def convert_voms_role_to_group(voms_role):
+    fqan = voms_role.split(":")[-1].strip()
+    items = [item.removeprefix("Role=") for item in fqan.split("/") if item and item != "Role=NULL" and not item.startswith("Capability=")]
+    return "/".join(items)
+
+
+# remove the role from a VO name with a role as vo:role or vo.role while VO names starting with vo. have dots,
+# e.g. atlas, sphenix:production, Rubin.production, vo.example.org
+def strip_vo_role(vo_with_role):
+    if ":" in vo_with_role:
+        return vo_with_role.split(":", 1)[0]
+    if "." in vo_with_role and not vo_with_role.startswith("vo."):
+        return vo_with_role.rsplit(".", 1)[0]
+    return vo_with_role
+
+
+# get the VO name from $PANDA_AUTH_VO, which may have a role
+def get_auth_vo_name():
+    auth_vo = os.environ.get("PANDA_AUTH_VO") or os.environ.get("OIDC_AUTH_VO")
+    if not auth_vo:
+        return None
+    return strip_vo_role(auth_vo)
+
+
 # new proxy check
 def check_proxy(verbose, voms_role, refresh_info=False, generate_new=True):
     status, out = get_proxy_info(refresh_info, verbose)
+    tmpLog = PLogger.getPandaLogger()
+    if Client.use_oidc() or Client.use_x509_no_grid():
+        if status != 0:
+            if not generate_new or not Client.use_oidc():
+                return False
+            # get a new token, which exits on failure
+            tmpLog.info("Need to get a new token")
+            Client.get_new_token(verbose)
+            status, out = get_proxy_info(True, verbose)
+            if status != 0:
+                return False
+        if voms_role is None:
+            return True
+        if Client.use_x509_no_grid():
+            tmpLog.warning(f"VOMS role {voms_role} is ignored with PANDA_AUTH={os.environ['PANDA_AUTH']}")
+            return True
+        # check groups without getting a new token, since the token has all groups of the user anyway
+        token_groups = out[1] or []
+        missing_roles = [role for role in voms_role.split(",") if role.strip() and convert_voms_role_to_group(role) not in token_groups]
+        if not missing_roles:
+            return True
+        tmpLog.error(
+            f"{', '.join(missing_roles)} not found in the groups of the token: {', '.join(token_groups) or 'none'}. "
+            "Please request the membership in IAM or remove it from --voms"
+        )
+        if not generate_new:
+            return False
+        sys.exit(MiscUtils.EC_Config)
     if status == 0:
         if voms_role is None:
             return True
@@ -68,12 +121,11 @@ def check_proxy(verbose, voms_role, refresh_info=False, generate_new=True):
             role = voms_role.split(":")[-1]
             if role in tmpItem:
                 return True
-    if not generate_new or Client.use_oidc() or Client.use_x509_no_grid():
+    if not generate_new:
         return False
     # generate proxy
     import getpass
 
-    tmpLog = PLogger.getPandaLogger()
     tmpLog.info("Need to generate a grid proxy")
     gridPassPhrase = getpass.getpass("Enter GRID pass phrase for this identity:\n").replace("$", r"\$").replace('"', r"\"")
     grid_setup_command = Client.build_grid_setup_command()
@@ -193,15 +245,19 @@ def checkOutDsName(outDS, official, nickName="", mergeOutput=False, verbose=Fals
         if Client.use_oidc():
             if verbose:
                 print("== check roles ==")
-            for tmpLine in output[1]:
+            # the production role of the VO itself, e.g. atlas/production, is not for working groups as with X509
+            auth_vo_name = get_auth_vo_name()
+            vo_role = f"{auth_vo_name}/{role_name}" if auth_vo_name else None
+            for tmpLine in output[1] or []:
                 if verbose:
                     print(tmpLine)
+                # vo/role or vo/group/role, e.g. atlas/phys-higgs/production, as with Role= in X509
                 tmpItems = tmpLine.split("/")
-                if len(tmpItems) != 2:
+                if len(tmpItems) < 2:
                     continue
-                tmpVO, tmpRole = tmpLine.split("/")
-                if tmpRole == role_name:
-                    prodGroups.append(tmpVO)
+                tmpGroup, tmpRole = tmpItems[-2:]
+                if tmpRole == role_name and tmpLine != vo_role:
+                    prodGroups.append(tmpGroup)
         else:
             for tmpLine in output.split("\n"):
                 match = re.search("/([^/]+)/Role=production", tmpLine)
@@ -275,6 +331,27 @@ def checkOutDsName(outDS, official, nickName="", mergeOutput=False, verbose=Fals
         tmpLog.error(f"output datasetname is too long ({len(outDS)}). The length must be less than {maxLength}")
         return False
     return True
+
+
+def set_official_working_group(task_param_map, out_ds):
+    """Set workingGroup to the group in the name of an official dataset, e.g. group.phys-hdbs.xyz -> phys-hdbs
+
+    The server doesn't get it from the token groups with OIDC.
+
+    args:
+        task_param_map: task parameters
+        out_ds: name of the output dataset, already checked with checkOutDsName
+    returns:
+        an error message, or None when succeeded
+    """
+    match = re.search(r"^group(\d{2})?\.([^.]+)\.", out_ds)
+    if match is None:
+        return f"failed to get the group name from --outDS {out_ds}"
+    group = match.group(2)
+    if task_param_map.get("workingGroup") not in [None, group]:
+        return f"--workingGroup {task_param_map['workingGroup']} doesn't match the group {group} in --outDS"
+    task_param_map["workingGroup"] = group
+    return None
 
 
 # convert sys.argv to string
