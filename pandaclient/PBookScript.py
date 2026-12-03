@@ -564,7 +564,7 @@ def _main(args: argparse.Namespace) -> None:
 # ─── Commands ──────────────────────────────────────────────────────────────────
 
 _HELP_GROUPS = [
-    ("Tasks", ["show", "showl", "kill", "finish", "retry", "debug"]),
+    ("Tasks", ["show", "showl", "kill", "finish", "retry", "set_priority", "debug"]),
     ("Files & input", ["get_user_job_metadata", "recover_lost_files", "reload_input"]),
     ("Workflows", ["show_workflow", "show_native_workflow", "kill_workflow", "retry_workflow", "finish_workflow", "pause_workflow", "resume_workflow"]),
     ("Secrets", ["set_secret", "list_secrets", "delete_secret", "delete_all_secrets"]),
@@ -879,6 +879,36 @@ def finish(
     if isinstance(ids, list):
         return _parallel(lambda tid: core.finish(tid, soft=soft), ids)
     return core.finish(ids, soft=soft)
+
+
+@command()
+def set_priority(
+    task_ids: Annotated[str, Arg(help="Task ID or comma-separated IDs")],
+    priority: Annotated[int, Arg(help="New priority of the tasks, between 900 and 1100")],
+) -> None:
+    """Set the priority of tasks.
+
+    Set the priority of task_ids (ID or a list of IDs, can be either jediTaskID or reqID).
+    Without production role, the priority must be between 900 and 1100 (1000 by default),
+    as with --priority of prun and pathena, and only your own analysis tasks can be changed.
+    The priority orders the jobs generated from now on among your tasks: jobs already queued
+    keep their priority, and your tasks don't jump over other users' tasks.
+
+    example:
+      >>> set_priority(123, 1100)
+      >>> set_priority([123, 345, 567], 950)
+
+      $ pbook set_priority 123 1100
+      $ pbook set_priority 123,345,567 950
+    """
+    core = _ensure_init()
+    ids = _parse_ids(task_ids)
+    if ids == "all":
+        print("Error: set_priority takes task IDs, not 'all'", file=sys.stderr)
+        raise _CommandFailed
+    if isinstance(ids, list):
+        return _parallel(lambda tid: core.set_priority(tid, priority), ids)
+    return core.set_priority(ids, priority)
 
 
 # The retry() parameters sent to the server as task parameters, mapped to the task parameter name

@@ -79,7 +79,7 @@ def check_task_owner(func):
     # Wrapper
     def wrapper(self, *args, **kwargs):
         # Make logger
-        tmpLog = PLogger.getPandaLogger()
+        tmp_log = PLogger.getPandaLogger()
         # initialize
         ret = None
         # check task owner
@@ -88,7 +88,7 @@ def check_task_owner(func):
             if args:
                 taskid = args[0]
             if taskid is None:
-                tmpLog.error("no taskID specified, nothing done")
+                tmp_log.error("no taskID specified, nothing done")
                 return
             # get taskID list (expand reqID to taskIDs if needed)
             if is_reqid(taskid):
@@ -97,7 +97,7 @@ def check_task_owner(func):
             else:
                 taskid_list = [taskid]
         except Exception as e:
-            tmpLog.error(f"got {e.__class__.__name__}: {e}")
+            tmp_log.error(f"got {e.__class__.__name__}: {e}")
         else:
             ret = True
             if not taskid_list:
@@ -115,7 +115,7 @@ def check_task_owner(func):
     return wrapper
 
 
-# core class for book keeping
+# core class for bookkeeping
 class PBookCore:
     # constructor
     def __init__(self, verbose=False):
@@ -128,7 +128,7 @@ class PBookCore:
         # check proxy
         if sanity_check:
             PsubUtils.check_proxy(self.verbose, None)
-        # user name
+        # username
         username_from_proxy = PsubUtils.extract_voms_proxy_username()
         if username_from_proxy:
             self.username = username_from_proxy
@@ -141,67 +141,84 @@ class PBookCore:
     @check_task_owner
     def kill(self, taskID):
 
-        tmpLog = PLogger.getPandaLogger()
+        tmp_log = PLogger.getPandaLogger()
         # kill JEDI task
-        tmpLog.info("Sending killTask command ...")
+        tmp_log.info("Sending killTask command ...")
         status, output = Client.killTask(taskID, self.verbose)
         # communication error
         if status != 0:
-            tmpLog.error(output)
-            tmpLog.error(f"Failed to kill jediTaskID={taskID}")
+            tmp_log.error(output)
+            tmp_log.error(f"Failed to kill jediTaskID={taskID}")
             return False
-        tmpStat, tmpDiag = output
-        if not tmpStat:
-            tmpLog.error(tmpDiag)
-            tmpLog.error(f"Failed to kill jediTaskID={taskID}")
+        tmp_status, tmp_message = output
+        if not tmp_status:
+            tmp_log.error(tmp_message)
+            tmp_log.error(f"Failed to kill jediTaskID={taskID}")
             return False
-        tmpLog.info(tmpDiag)
+        tmp_log.info(tmp_message)
 
-        tmpLog.info(f"Done, jediTaskID={taskID} will be killed within the next 30 min")
+        tmp_log.info(f"Done, jediTaskID={taskID} will be killed within the next 30 min")
         return True
 
     # finish
     @check_task_owner
     def finish(self, taskID, soft=False):
 
-        tmpLog = PLogger.getPandaLogger()
+        tmp_log = PLogger.getPandaLogger()
         # finish JEDI task
-        tmpLog.info("Sending finishTask command ...")
+        tmp_log.info("Sending finishTask command ...")
         status, output = Client.finishTask(taskID, soft, self.verbose)
         # communication error
         if status != 0:
-            tmpLog.error(output)
-            tmpLog.error(f"Failed to finish jediTaskID={taskID}")
+            tmp_log.error(output)
+            tmp_log.error(f"Failed to finish jediTaskID={taskID}")
             return False
-        tmpStat, tmpDiag = output
-        if not tmpStat:
-            tmpLog.error(tmpDiag)
-            tmpLog.error(f"Failed to finish jediTaskID={taskID}")
+        tmp_status, tmp_message = output
+        if not tmp_status:
+            tmp_log.error(tmp_message)
+            tmp_log.error(f"Failed to finish jediTaskID={taskID}")
             return False
-        tmpLog.info(tmpDiag)
+        tmp_log.info(tmp_message)
 
-        tmpLog.info(f"Done, jediTaskID={taskID} will be finished soon")
+        tmp_log.info(f"Done, jediTaskID={taskID} will be finished soon")
+        return True
+
+    # set task priority
+    @check_task_owner
+    def set_priority(self, taskID, priority):
+
+        tmp_log = PLogger.getPandaLogger()
+        status, output = Client.changeTaskPriority(taskID, priority, self.verbose)
+        # communication error, which the request itself has already logged
+        if status != 0 or not isinstance(output, dict):
+            tmp_log.error(f"Failed to set the priority of jediTaskID={taskID} due to a communication error")
+            return False
+        if not output.get("success"):
+            tmp_log.error(output.get("message"))
+            tmp_log.error(f"Failed to set the priority of jediTaskID={taskID}")
+            return False
+        tmp_log.info(f"Done, the priority of jediTaskID={taskID} is set to {priority}")
         return True
 
     # set debug mode
     def debug(self, pandaID, modeOn):
 
-        tmpLog = PLogger.getPandaLogger()
+        tmp_log = PLogger.getPandaLogger()
         # set
         status, output = Client.setDebugMode(pandaID, modeOn, self.verbose)
         if status != 0:
-            tmpLog.error(output)
-            tmpLog.error(f"Failed to set debug mode for {pandaID}")
+            tmp_log.error(output)
+            tmp_log.error(f"Failed to set debug mode for {pandaID}")
             return
 
-        tmpLog.info(output)
+        tmp_log.info(output)
         return
 
     # retry
     @check_task_owner
     def retry(self, taskID, newOpts=None):
 
-        tmpLog = PLogger.getPandaLogger()
+        tmp_log = PLogger.getPandaLogger()
         # set an empty map since mutable default value is used
         if newOpts is None:
             newOpts = {}
@@ -210,58 +227,58 @@ class PBookCore:
         # warning for PQ
         site = newOpts.get("site", None)
         excludedSite = newOpts.get("excludedSite", None)
-        PsubUtils.get_warning_for_pq(site, excludedSite, tmpLog)
+        PsubUtils.get_warning_for_pq(site, excludedSite, tmp_log)
         # for JEDI
         status, out = Client.retryTask(taskID, verbose=self.verbose, properErrorCode=True, newParams=newOpts)
         if status != 0:
-            tmpLog.error(status)
-            tmpLog.error(out)
-            tmpLog.error(f"Failed to retry TaskID={taskID}")
+            tmp_log.error(status)
+            tmp_log.error(out)
+            tmp_log.error(f"Failed to retry TaskID={taskID}")
             return False
-        tmpStat, tmpDiag = out
-        if (tmpStat not in [0, True] and newOpts == {}) or (newOpts != {} and tmpStat != 3):
-            tmpLog.error(tmpDiag)
-            tmpLog.error(f"Failed to retry TaskID={taskID}")
+        tmp_status, tmp_message = out
+        if (tmp_status not in [0, True] and newOpts == {}) or (newOpts != {} and tmp_status != 3):
+            tmp_log.error(tmp_message)
+            tmp_log.error(f"Failed to retry TaskID={taskID}")
             return False
-        tmpLog.info(tmpDiag)
+        tmp_log.info(tmp_message)
         return True
 
     # recover lost files
     @check_task_owner
     def recover_lost_files(self, taskID, test_mode=False):
 
-        tmpLog = PLogger.getPandaLogger()
+        tmp_log = PLogger.getPandaLogger()
         # kill JEDI task
-        tmpLog.info("Sending recovery request ...")
+        tmp_log.info("Sending recovery request ...")
         status, output = Client.send_file_recovery_request(taskID, test_mode, self.verbose)
         # communication error
         if status != 0:
-            tmpLog.error(output)
-            tmpLog.error("Communication failure with the server")
+            tmp_log.error(output)
+            tmp_log.error("Communication failure with the server")
             return False
-        tmpStat, tmpDiag = output
-        if not tmpStat:
-            tmpLog.error(tmpDiag)
-            tmpLog.error("request was not received")
+        tmp_status, tmp_message = output
+        if not tmp_status:
+            tmp_log.error(tmp_message)
+            tmp_log.error("request was not received")
             return False
 
-        tmpLog.info(tmpDiag)
+        tmp_log.info(tmp_message)
         return True
 
     # get job metadata
     def getUserJobMetadata(self, taskID, output_filename):
 
-        tmpLog = PLogger.getPandaLogger()
+        tmp_log = PLogger.getPandaLogger()
         # get metadata
-        tmpLog.info("getting metadata")
+        tmp_log.info("getting metadata")
         status, metadata = Client.getUserJobMetadata(taskID, verbose=self.verbose)
         if status != 0:
-            tmpLog.error(metadata)
-            tmpLog.error("Failed to get metadata")
+            tmp_log.error(metadata)
+            tmp_log.error("Failed to get metadata")
             return False
         with open(output_filename, "w") as f:
             json.dump(metadata, f)
-        tmpLog.info(f"dumped to {output_filename}")
+        tmp_log.info(f"dumped to {output_filename}")
 
         return True
 
@@ -344,35 +361,35 @@ class PBookCore:
         # query
         data = _query_task_dicts(self, filters=filters, since=since, n_tasks=limit)
         # print tasks
-        _tmpts = localSpecs.LocalTaskSpec
+        _tmp_tasks = localSpecs.LocalTaskSpec
         if format == "json":
             return data
         if format == "plain":
             for task in data:
                 localSpecs.LocalTaskSpec(task).print_plain()
         elif format == "long":
-            table = _tmpts.make_table_long()
+            table = _tmp_tasks.make_table_long()
             for task in data:
                 localSpecs.LocalTaskSpec(task).add_row_long(table)
             localSpecs._console.print(table)
         else:
-            table = _tmpts.make_table_standard()
+            table = _tmp_tasks.make_table_standard()
             for task in data:
                 localSpecs.LocalTaskSpec(task).add_row_standard(table)
             localSpecs._console.print(table)
 
     # execute workflow command
     def execute_workflow_command(self, command_name, request_id):
-        tmpLog = PLogger.getPandaLogger()
-        tmpLog.info(f"executing {command_name}")
+        tmp_log = PLogger.getPandaLogger()
+        tmp_log.info(f"executing {command_name}")
         status, output = Client.call_idds_user_workflow_command(command_name, {"request_id": request_id}, self.verbose)
         if status != 0:
-            tmpLog.error(output)
-            tmpLog.error(f"Failed to execute {command_name}")
+            tmp_log.error(output)
+            tmp_log.error(f"Failed to execute {command_name}")
             return False, None
         if not output[0]:
-            tmpLog.error(output[-1])
-            tmpLog.error(f"Failed to execute {command_name}")
+            tmp_log.error(output[-1])
+            tmp_log.error(f"Failed to execute {command_name}")
             return False, None
         return True, output[-1]
 
@@ -382,19 +399,19 @@ class PBookCore:
         progress, and its data. Distinct from the workflow commands above, which act on an iDDS
         request_id; this takes a native workflow_id and goes to the PanDA server directly.
         """
-        tmpLog = PLogger.getPandaLogger()
+        tmp_log = PLogger.getPandaLogger()
         status, output = Client.get_workflow_details(workflow_id, verbose=self.verbose)
         # communication error
         if status != 0:
-            tmpLog.error(output)
-            tmpLog.error(f"Failed to get workflow_id={workflow_id}")
+            tmp_log.error(output)
+            tmp_log.error(f"Failed to get workflow_id={workflow_id}")
             return None
-        tmpStat, tmpDiag = output
-        if not tmpStat:
-            tmpLog.error(tmpDiag)
-            tmpLog.error(f"Failed to get workflow_id={workflow_id}")
+        tmp_status, tmp_message = output
+        if not tmp_status:
+            tmp_log.error(tmp_message)
+            tmp_log.error(f"Failed to get workflow_id={workflow_id}")
             return None
-        return tmpDiag
+        return tmp_message
 
     # show a native workflow
     def show_native_workflow(self, workflow_id, format="standard", show_data=False):
@@ -416,7 +433,7 @@ class PBookCore:
     # set secret
     def set_secret(self, key, value, is_file=False):
 
-        tmpLog = PLogger.getPandaLogger()
+        tmp_log = PLogger.getPandaLogger()
         if is_file:
             with open(value, "rb") as f:
                 value = base64.b64encode(f.read()).decode()
@@ -424,29 +441,29 @@ class PBookCore:
             key = f"___file___:{format(key)}"
         size_limit = 1000
         if value and len(value) > size_limit * 1024:
-            tmpLog.error(f"The value length exceeds the limit ({size_limit} kB)")
+            tmp_log.error(f"The value length exceeds the limit ({size_limit} kB)")
             return False
         status, output = Client.set_user_secret(key, value, verbose=self.verbose)
         if status != 0:
-            tmpLog.error(output)
-            tmpLog.error("Failed to set secret")
+            tmp_log.error(output)
+            tmp_log.error("Failed to set secret")
             return False
         status, msg = output
         if status:
-            tmpLog.info(msg or "Secret set successfully")
+            tmp_log.info(msg or "Secret set successfully")
         else:
-            tmpLog.error(msg or "Failed to set secret")
+            tmp_log.error(msg or "Failed to set secret")
 
         return status
 
     # list secrets
     def list_secrets(self, full=False):
 
-        tmpLog = PLogger.getPandaLogger()
+        tmp_log = PLogger.getPandaLogger()
         status, output = Client.get_user_secrets(verbose=self.verbose)
         if status != 0:
-            tmpLog.error(output)
-            tmpLog.error("Failed to get secrets")
+            tmp_log.error(output)
+            tmp_log.error("Failed to get secrets")
             return False
         status, data = output
         if status:
@@ -466,53 +483,53 @@ class PBookCore:
             else:
                 localSpecs._console.print("No secrets")
         else:
-            tmpLog.error(data)
+            tmp_log.error(data)
 
         return status
 
     # pause
     def pause(self, task_id):
 
-        tmpLog = PLogger.getPandaLogger()
+        tmp_log = PLogger.getPandaLogger()
         # pause JEDI task
-        tmpLog.info("Sending pause command ...")
+        tmp_log.info("Sending pause command ...")
         status, output = Client.pauseTask(task_id, self.verbose)
         # communication error
         if status != 0:
-            tmpLog.error(output)
-            tmpLog.error(f"Failed to pause jediTaskID={task_id}")
+            tmp_log.error(output)
+            tmp_log.error(f"Failed to pause jediTaskID={task_id}")
             return False
-        tmpStat, tmpDiag = output
-        if tmpStat != 0:
-            print(tmpStat)
-            tmpLog.error(tmpDiag)
-            tmpLog.error(f"Failed to pause jediTaskID={task_id}")
+        tmp_status, tmp_message = output
+        if tmp_status != 0:
+            print(tmp_status)
+            tmp_log.error(tmp_message)
+            tmp_log.error(f"Failed to pause jediTaskID={task_id}")
             return False
-        tmpLog.info(tmpDiag)
+        tmp_log.info(tmp_message)
 
-        tmpLog.info("Done")
+        tmp_log.info("Done")
         return True
 
     # resume
     def resume(self, task_id):
 
-        tmpLog = PLogger.getPandaLogger()
+        tmp_log = PLogger.getPandaLogger()
         # pause JEDI task
-        tmpLog.info("Sending resume command ...")
+        tmp_log.info("Sending resume command ...")
         status, output = Client.resumeTask(task_id, self.verbose)
         # communication error
         if status != 0:
-            tmpLog.error(output)
-            tmpLog.error(f"Failed to resume jediTaskID={task_id}")
+            tmp_log.error(output)
+            tmp_log.error(f"Failed to resume jediTaskID={task_id}")
             return False
-        tmpStat, tmpDiag = output
-        if tmpStat != 0:
-            tmpLog.error(tmpDiag)
-            tmpLog.error(f"Failed to resume jediTaskID={task_id}")
+        tmp_status, tmp_message = output
+        if tmp_status != 0:
+            tmp_log.error(tmp_message)
+            tmp_log.error(f"Failed to resume jediTaskID={task_id}")
             return False
-        tmpLog.info(tmpDiag)
+        tmp_log.info(tmp_message)
 
-        tmpLog.info("Done")
+        tmp_log.info("Done")
         return True
 
     # generate_credential

@@ -848,6 +848,28 @@ def finishTask(jediTaskID, soft=False, verbose=False):
     return data
 
 
+@http_request_decorator(endpoint="task/change_priority", method="post", json_out=True, output_mode="full")
+def changeTaskPriority(jediTaskID, priority, verbose=False):
+    """change the priority of a task
+
+    Without production role, only the priority of your own analysis tasks can be changed, to a value
+    between 900 and 1100. The priority orders the jobs generated from then on among your tasks;
+    the queued jobs keep their priority.
+
+    args:
+       jediTaskID: jediTaskID of the task
+       priority: new priority of the task
+       verbose: True to see debug messages
+    returns:
+       status code
+          0: communication succeeded to the panda server
+        255: communication failure
+       the server response, a dict with success, and message saying what was changed or why not;
+       None if the communication failed
+    """
+    return {"task_id": jediTaskID, "priority": priority}
+
+
 @http_request_decorator(endpoint="task/retry", method="post", json_out=True, output_mode="full")
 def retryTask_internal(jediTaskID, verbose, properErrorCode, newParams):
     """Build the request payload for task/retry; see retryTask for the public API"""
