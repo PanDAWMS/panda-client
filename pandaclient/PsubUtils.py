@@ -313,6 +313,27 @@ def checkOutDsName(outDS, official, nickName="", mergeOutput=False, verbose=Fals
     return True
 
 
+def set_official_working_group(task_param_map, out_ds):
+    """Set workingGroup to the group in the name of an official dataset, e.g. group.phys-hdbs.xyz -> phys-hdbs
+
+    The server doesn't get it from the token groups with OIDC.
+
+    args:
+        task_param_map: task parameters
+        out_ds: name of the output dataset, already checked with checkOutDsName
+    returns:
+        an error message, or None when succeeded
+    """
+    match = re.search(r"^group(\d{2})?\.([^.]+)\.", out_ds)
+    if match is None:
+        return f"failed to get the group name from --outDS {out_ds}"
+    group = match.group(2)
+    if task_param_map.get("workingGroup") not in [None, group]:
+        return f"--workingGroup {task_param_map['workingGroup']} doesn't match the group {group} in --outDS"
+    task_param_map["workingGroup"] = group
+    return None
+
+
 # convert sys.argv to string
 def convSysArgv(argv=None):
     if argv is None:

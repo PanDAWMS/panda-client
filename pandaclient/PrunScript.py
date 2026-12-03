@@ -1242,6 +1242,13 @@ def main(get_taskparams=False, ext_args=None, dry_mode=False, get_options=False)
             tmp_output = f"invalid output datasetname:{options.outDS}"
             tmp_log.error(tmp_output)
             exit_code = MiscUtils.EC_Config
+        # working group of official dataset
+        if exit_code == 0 and options.official:
+            err_msg = PsubUtils.set_official_working_group(new_task_param_map, options.outDS)
+            if err_msg:
+                tmp_output = err_msg
+                tmp_log.error(tmp_output)
+                exit_code = MiscUtils.EC_Config
         # check task parameters
         if exit_code == 0:
             exit_code, tmp_output = PsubUtils.checkTaskParam(new_task_param_map, options.unlimitNumOutputs)

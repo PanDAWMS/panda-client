@@ -1235,7 +1235,8 @@ def _build_task_params(options, work_env, run_config, job_options, archive_name,
     task_param_map["transUses"] = work_env.athena_version
     task_param_map["transHome"] = f"AnalysisTransforms{work_env.cache_version}{work_env.nightly_version}"
     if options.workingGroup is not None:
-        task_param_map["workingGroup"] = options.workingGroup
+        # remove role
+        task_param_map["workingGroup"] = options.workingGroup.split(".")[0].split(":")[0]
     if options.maxCpuCount > 0:
         task_param_map["walltime"] = -options.maxCpuCount
     if options.nCore <= 1 < options.nThreads:
@@ -1506,6 +1507,12 @@ def main():
         if not PsubUtils.checkOutDsName(options.outDS, options.official, nickname, options.mergeOutput, options.verbose):
             tmp_log.error(f"invalid output datasetname:{options.outDS}")
             sys.exit(MiscUtils.EC_Config)
+        # working group of official dataset
+        if options.official:
+            err_msg = PsubUtils.set_official_working_group(new_task_param_map, options.outDS)
+            if err_msg:
+                tmp_log.error(err_msg)
+                sys.exit(MiscUtils.EC_Config)
         # check task parameters
         exit_code, tmp_output = PsubUtils.checkTaskParam(new_task_param_map, options.unlimitNumOutputs)
         if exit_code != 0 and len(io_list) == 1:
