@@ -55,12 +55,11 @@ def get_proxy_info(force, verbose):
     return cacheVomsInfo
 
 
-# convert a VOMS role to the OIDC group, as the separator is "." for ATLAS and "/" for others,
-# e.g. atlas:/atlas/phys-higgs/Role=production -> atlas.phys-higgs.production or atlas/phys-higgs/production
-def convert_voms_role_to_groups(voms_role):
+# convert a VOMS role to the OIDC group, e.g. atlas:/atlas/phys-higgs/Role=production -> atlas/phys-higgs/production
+def convert_voms_role_to_group(voms_role):
     fqan = voms_role.split(":")[-1].strip()
     items = [item.removeprefix("Role=") for item in fqan.split("/") if item and item != "Role=NULL" and not item.startswith("Capability=")]
-    return [".".join(items), "/".join(items)]
+    return "/".join(items)
 
 
 # new proxy check
@@ -84,9 +83,7 @@ def check_proxy(verbose, voms_role, refresh_info=False, generate_new=True):
             return True
         # check groups without getting a new token, since the token has all groups of the user anyway
         token_groups = out[1] or []
-        missing_roles = [
-            role for role in voms_role.split(",") if role.strip() and not any(group in token_groups for group in convert_voms_role_to_groups(role))
-        ]
+        missing_roles = [role for role in voms_role.split(",") if role.strip() and convert_voms_role_to_group(role) not in token_groups]
         if not missing_roles:
             return True
         tmpLog.error(
@@ -233,17 +230,11 @@ def checkOutDsName(outDS, official, nickName="", mergeOutput=False, verbose=Fals
             for tmpLine in output[1] or []:
                 if verbose:
                     print(tmpLine)
-                # vo/role for most VOs, while ATLAS uses vo.group.role
-                if "/" in tmpLine:
-                    tmpItems = tmpLine.split("/")
-                    if len(tmpItems) != 2:
-                        continue
-                    tmpGroup, tmpRole = tmpItems
-                else:
-                    tmpItems = tmpLine.split(".")
-                    if len(tmpItems) != 3:
-                        continue
-                    tmpVO, tmpGroup, tmpRole = tmpItems
+                # vo/role or vo/group/role, e.g. atlas/phys-higgs/production, as with Role= in X509
+                tmpItems = tmpLine.split("/")
+                if len(tmpItems) < 2:
+                    continue
+                tmpGroup, tmpRole = tmpItems[-2:]
                 # ignore atlas production role as with X509
                 if tmpRole == role_name and tmpGroup not in ["atlas"]:
                     prodGroups.append(tmpGroup)

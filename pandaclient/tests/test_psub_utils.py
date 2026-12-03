@@ -14,30 +14,26 @@ os.environ.setdefault("PANDA_BEHIND_REAL_LB", "1")
 
 from pandaclient import Client, MiscUtils, PsubUtils  # noqa: E402
 
-USER_INFO = ("Taro Panda", ["atlas", "atlas.production", "atlas.phys-higgs", "atlas.phys-higgs.production"], "tpanda")
+USER_INFO = ("Taro Panda", ["atlas", "atlas/production", "atlas/phys-higgs", "atlas/phys-higgs/production"], "tpanda")
 NO_USER_INFO = (None, None, None)
 
 
-class ConvertVomsRoleToGroupsTest(unittest.TestCase):
+class ConvertVomsRoleToGroupTest(unittest.TestCase):
     def test_role(self):
-        self.assertEqual(
-            PsubUtils.convert_voms_role_to_groups("atlas:/atlas/phys-higgs/Role=production"), ["atlas.phys-higgs.production", "atlas/phys-higgs/production"]
-        )
+        self.assertEqual(PsubUtils.convert_voms_role_to_group("atlas:/atlas/phys-higgs/Role=production"), "atlas/phys-higgs/production")
 
     def test_without_vo(self):
-        self.assertEqual(
-            PsubUtils.convert_voms_role_to_groups("atlas/phys-higgs/Role=production"), ["atlas.phys-higgs.production", "atlas/phys-higgs/production"]
-        )
+        self.assertEqual(PsubUtils.convert_voms_role_to_group("atlas/phys-higgs/Role=production"), "atlas/phys-higgs/production")
 
     def test_group_only(self):
-        self.assertEqual(PsubUtils.convert_voms_role_to_groups("atlas:/atlas/phys-higgs"), ["atlas.phys-higgs", "atlas/phys-higgs"])
-        self.assertEqual(PsubUtils.convert_voms_role_to_groups("atlas"), ["atlas", "atlas"])
+        self.assertEqual(PsubUtils.convert_voms_role_to_group("atlas:/atlas/phys-higgs"), "atlas/phys-higgs")
+        self.assertEqual(PsubUtils.convert_voms_role_to_group("atlas"), "atlas")
 
     def test_null_role_and_capability(self):
-        self.assertEqual(PsubUtils.convert_voms_role_to_groups("atlas:/atlas/phys-higgs/Role=NULL/Capability=NULL"), ["atlas.phys-higgs", "atlas/phys-higgs"])
+        self.assertEqual(PsubUtils.convert_voms_role_to_group("atlas:/atlas/phys-higgs/Role=NULL/Capability=NULL"), "atlas/phys-higgs")
 
     def test_vo_with_dots(self):
-        self.assertIn("vo.example.org/production", PsubUtils.convert_voms_role_to_groups("vo.example.org:/vo.example.org/Role=production"))
+        self.assertEqual(PsubUtils.convert_voms_role_to_group("vo.example.org:/vo.example.org/Role=production"), "vo.example.org/production")
 
 
 class CheckProxyTestBase(unittest.TestCase):
@@ -85,17 +81,13 @@ class CheckProxyOidcTest(CheckProxyTestBase):
             self.assertTrue(result)
             new_token.assert_not_called()
 
-    def test_voms_role_in_groups_with_slash(self):
+    def test_voms_role_in_groups_of_other_vo(self):
         result, _ = self.check_proxy((USER_INFO[0], ["sphenix", "sphenix/production"], USER_INFO[2]), "sphenix:/sphenix/Role=production")
         self.assertTrue(result)
 
     def test_voms_role_not_in_groups(self):
         for voms_role in ["atlas:/atlas/phys-top/Role=production", "atlas:/atlas/phys-higgs/Role=production,atlas:/atlas/phys-top/Role=production"]:
             self.assert_exit(USER_INFO, voms_role)
-
-    def test_voms_role_with_mixed_separators(self):
-        # a group never mixes the separators, so it must match exactly
-        self.assert_exit((USER_INFO[0], ["atlas", "atlas.phys-higgs/production"], USER_INFO[2]), "atlas:/atlas/phys-higgs/Role=production")
 
     def test_voms_role_without_groups_claim(self):
         self.assert_exit((USER_INFO[0], None, USER_INFO[2]), "atlas:/atlas/phys-higgs/Role=production")
@@ -153,12 +145,11 @@ class CheckOutDsNameOidcTest(unittest.TestCase):
         self.assertFalse(self.check_official(USER_INFO[1], "group.phys-top.test"))
 
     def test_atlas_production_ignored(self):
-        self.assertFalse(self.check_official(["atlas", "atlas.production"], "group.atlas.test"))
         self.assertFalse(self.check_official(["atlas", "atlas/production"], "group.atlas.test"))
 
     def test_other_vo(self):
         self.assertTrue(self.check_official(["sphenix", "sphenix/production"], "group.sphenix.test"))
-        self.assertFalse(self.check_official(["sphenix", "sphenix/calo/production"], "group.calo.test"))
+        self.assertTrue(self.check_official(["sphenix", "sphenix/calo/production"], "group.calo.test"))
 
     def test_vo_with_dots(self):
         self.assertTrue(self.check_official(["vo.example.org", "vo.example.org/production"], "group.vo.example.org.test"))
