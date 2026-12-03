@@ -1213,7 +1213,7 @@ def _build_task_params(options, work_env, run_config, job_options, archive_name,
     returns:
         task parameters
     """
-    from pandaclient import AthenaUtils, Client
+    from pandaclient import AthenaUtils, Client, PsubUtils
 
     task_param_map = {}
     processing_type = f"panda-client-{PandaToolsPkgInfo.release_version}-jedi-athena"
@@ -1236,7 +1236,7 @@ def _build_task_params(options, work_env, run_config, job_options, archive_name,
     task_param_map["transHome"] = f"AnalysisTransforms{work_env.cache_version}{work_env.nightly_version}"
     if options.workingGroup is not None:
         # remove role
-        task_param_map["workingGroup"] = options.workingGroup.split(".")[0].split(":")[0]
+        task_param_map["workingGroup"] = PsubUtils.strip_vo_role(options.workingGroup)
     if options.maxCpuCount > 0:
         task_param_map["walltime"] = -options.maxCpuCount
     if options.nCore <= 1 < options.nThreads:

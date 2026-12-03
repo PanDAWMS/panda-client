@@ -36,6 +36,20 @@ class ConvertVomsRoleToGroupTest(unittest.TestCase):
         self.assertEqual(PsubUtils.convert_voms_role_to_group("vo.example.org:/vo.example.org/Role=production"), "vo.example.org/production")
 
 
+class StripVoRoleTest(unittest.TestCase):
+    def test_without_role(self):
+        self.assertEqual(PsubUtils.strip_vo_role("atlas"), "atlas")
+        self.assertEqual(PsubUtils.strip_vo_role("phys-higgs"), "phys-higgs")
+
+    def test_role(self):
+        self.assertEqual(PsubUtils.strip_vo_role("sphenix:production"), "sphenix")
+        self.assertEqual(PsubUtils.strip_vo_role("Rubin.production"), "Rubin")
+
+    def test_vo_with_dots(self):
+        self.assertEqual(PsubUtils.strip_vo_role("vo.example.org"), "vo.example.org")
+        self.assertEqual(PsubUtils.strip_vo_role("vo.example.org:production"), "vo.example.org")
+
+
 class CheckProxyTestBase(unittest.TestCase):
     auth = None
 

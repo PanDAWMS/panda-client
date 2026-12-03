@@ -633,7 +633,7 @@ def _build_task_params(
         task parameter map. Exits with EC_Config on invalid --outputs
     """
     # imported here as in main: importing Client resolves the panda cache host
-    from pandaclient import AthenaUtils, Client
+    from pandaclient import AthenaUtils, Client, PsubUtils
 
     task_param_map = {}
     if options.containerImage != "" and not options.alrb:
@@ -664,7 +664,7 @@ def _build_task_params(
         task_param_map["messageDriven"] = True
     if options.workingGroup is not None:
         # remove role
-        task_param_map["workingGroup"] = options.workingGroup.split(".")[0].split(":")[0]
+        task_param_map["workingGroup"] = PsubUtils.strip_vo_role(options.workingGroup)
     task_param_map["nMaxFilesPerJob"] = options.maxNFilesPerJob
     if options.useSecrets:
         task_param_map["useSecrets"] = True

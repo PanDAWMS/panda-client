@@ -62,17 +62,22 @@ def convert_voms_role_to_group(voms_role):
     return "/".join(items)
 
 
-# get the VO name from $PANDA_AUTH_VO, which may have a role as vo:role or vo.role while VO names starting with vo. have dots,
+# remove the role from a VO name with a role as vo:role or vo.role while VO names starting with vo. have dots,
 # e.g. atlas, sphenix:production, Rubin.production, vo.example.org
+def strip_vo_role(vo_with_role):
+    if ":" in vo_with_role:
+        return vo_with_role.split(":", 1)[0]
+    if "." in vo_with_role and not vo_with_role.startswith("vo."):
+        return vo_with_role.rsplit(".", 1)[0]
+    return vo_with_role
+
+
+# get the VO name from $PANDA_AUTH_VO, which may have a role
 def get_auth_vo_name():
     auth_vo = os.environ.get("PANDA_AUTH_VO") or os.environ.get("OIDC_AUTH_VO")
     if not auth_vo:
         return None
-    if ":" in auth_vo:
-        return auth_vo.split(":", 1)[0]
-    if "." in auth_vo and not auth_vo.startswith("vo."):
-        return auth_vo.rsplit(".", 1)[0]
-    return auth_vo
+    return strip_vo_role(auth_vo)
 
 
 # new proxy check
