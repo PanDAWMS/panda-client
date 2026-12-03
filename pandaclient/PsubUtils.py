@@ -62,6 +62,19 @@ def convert_voms_role_to_group(voms_role):
     return "/".join(items)
 
 
+# get the VO name from $PANDA_AUTH_VO, which may have a role as vo:role or vo.role while VO names starting with vo. have dots,
+# e.g. atlas, sphenix:production, Rubin.production, vo.example.org
+def get_auth_vo_name():
+    auth_vo = os.environ.get("PANDA_AUTH_VO") or os.environ.get("OIDC_AUTH_VO")
+    if not auth_vo:
+        return None
+    if ":" in auth_vo:
+        return auth_vo.split(":", 1)[0]
+    if "." in auth_vo and not auth_vo.startswith("vo."):
+        return auth_vo.rsplit(".", 1)[0]
+    return auth_vo
+
+
 # new proxy check
 def check_proxy(verbose, voms_role, refresh_info=False, generate_new=True):
     status, out = get_proxy_info(refresh_info, verbose)
@@ -227,6 +240,9 @@ def checkOutDsName(outDS, official, nickName="", mergeOutput=False, verbose=Fals
         if Client.use_oidc():
             if verbose:
                 print("== check roles ==")
+            # the production role of the VO itself, e.g. atlas/production, is not for working groups as with X509
+            auth_vo_name = get_auth_vo_name()
+            vo_role = f"{auth_vo_name}/{role_name}" if auth_vo_name else None
             for tmpLine in output[1] or []:
                 if verbose:
                     print(tmpLine)
@@ -235,8 +251,7 @@ def checkOutDsName(outDS, official, nickName="", mergeOutput=False, verbose=Fals
                 if len(tmpItems) < 2:
                     continue
                 tmpGroup, tmpRole = tmpItems[-2:]
-                # ignore atlas production role as with X509
-                if tmpRole == role_name and tmpGroup not in ["atlas"]:
+                if tmpRole == role_name and tmpLine != vo_role:
                     prodGroups.append(tmpGroup)
         else:
             for tmpLine in output.split("\n"):

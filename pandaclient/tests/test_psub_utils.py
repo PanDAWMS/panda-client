@@ -130,14 +130,17 @@ class CheckProxyX509NoGridTest(CheckProxyTestBase):
 
 class CheckOutDsNameOidcTest(unittest.TestCase):
     def setUp(self):
-        env = {key: value for key, value in os.environ.items() if key != "PANDA_PRODUCTION_ROLE"}
-        env["PANDA_AUTH"] = "oidc"
+        env = {key: value for key, value in os.environ.items() if key not in ["PANDA_PRODUCTION_ROLE", "OIDC_AUTH_VO"]}
+        env.update({"PANDA_AUTH": "oidc", "PANDA_AUTH_VO": "atlas"})
         patcher = mock.patch.dict(os.environ, env, clear=True)
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def check_official(self, groups, out_ds):
-        with mock.patch.object(PsubUtils, "get_proxy_info", return_value=(0, (USER_INFO[0], groups, USER_INFO[2]))):
+    def check_official(self, groups, out_ds, auth_vo=None):
+        with (
+            mock.patch.dict(os.environ, {"PANDA_AUTH_VO": auth_vo} if auth_vo else {}),
+            mock.patch.object(PsubUtils, "get_proxy_info", return_value=(0, (USER_INFO[0], groups, USER_INFO[2]))),
+        ):
             return PsubUtils.checkOutDsName(out_ds, True)
 
     def test_atlas_group(self):
@@ -148,11 +151,18 @@ class CheckOutDsNameOidcTest(unittest.TestCase):
         self.assertFalse(self.check_official(["atlas", "atlas/production"], "group.atlas.test"))
 
     def test_other_vo(self):
-        self.assertTrue(self.check_official(["sphenix", "sphenix/production"], "group.sphenix.test"))
-        self.assertTrue(self.check_official(["sphenix", "sphenix/calo/production"], "group.calo.test"))
+        self.assertFalse(self.check_official(["sphenix", "sphenix/production"], "group.sphenix.test", "sphenix"))
+        self.assertTrue(self.check_official(["sphenix", "sphenix/calo/production"], "group.calo.test", "sphenix"))
+
+    def test_auth_vo_with_role(self):
+        for auth_vo in ["sphenix:production", "sphenix.production"]:
+            self.assertFalse(self.check_official(["sphenix", "sphenix/production"], "group.sphenix.test", auth_vo))
+            self.assertTrue(self.check_official(["sphenix", "sphenix/calo/production"], "group.calo.test", auth_vo))
 
     def test_vo_with_dots(self):
-        self.assertTrue(self.check_official(["vo.example.org", "vo.example.org/production"], "group.vo.example.org.test"))
+        groups = ["vo.example.org", "vo.example.org/production", "vo.example.org/calo/production"]
+        self.assertFalse(self.check_official(groups, "group.vo.example.org.test", "vo.example.org"))
+        self.assertTrue(self.check_official(groups, "group.calo.test", "vo.example.org"))
 
     def test_without_groups_claim(self):
         self.assertFalse(self.check_official(None, "group.phys-higgs.test"))
