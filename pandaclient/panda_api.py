@@ -189,7 +189,7 @@ class PandaAPI:
                 PLogger.enable_logging()
             if err_str:
                 self.log.error(err_str)
-            # read dump fle
+            # read dump file
             try:
                 with open(sys.argv[sys.argv.index("--dumpJson") + 1]) as f:
                     ret = json.load(f)
