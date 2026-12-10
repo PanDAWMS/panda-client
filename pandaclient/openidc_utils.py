@@ -354,7 +354,7 @@ class OpenIdConnect_Utils:
 
     # run device authorization flow
     def run_device_authorization_flow(self):
-        # check toke expiry
+        # check token expiry
         s, o, dec = self.check_token()
         if s:
             # still valid
